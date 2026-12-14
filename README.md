@@ -119,7 +119,8 @@ meshd capture stop      # 交还系统（守护进程退出时也会自动交还
 
 - **注入后端自动选择**：Wayland 会话优先用 `uinput` 合成一个内核级虚拟鼠标
   （`MeshDesk Virtual Mouse`，GNOME/KDE 原生窗口也收得到），X11 会话用 XTEST。
-  `meshd capture status` 里的 `input_backend` 会显示 `uinput` 还是 `x11-xtest`。
+  实际选了哪个看 `/api/v1/status` 的 `input_backend`（`uinput` 或 `x11-xtest`），
+  守护进程启动日志里也会打一行「输入后端」。
 - X11 会话下，指针移到两块屏的交界自动切换：本机屏用 XTEST 绝对定位，对端屏转发相对增量，
   跨屏那一刻先发一次绝对坐标，保证两边光标位置一致。
 - **Wayland 会话下没有边缘越界**：合成设备只能相对移动，拿不到真实光标坐标，
