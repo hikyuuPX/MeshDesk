@@ -38,7 +38,7 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
 source "$HOME/.cargo/env"
 
 # 守护进程
-cargo run -p meshdesk-daemon -- serve
+cargo build -p meshdesk-daemon && ./target/debug/meshd serve
 curl -H "Authorization: Bearer $(cat ~/.config/meshdesk/token)" http://127.0.0.1:47800/healthz
 
 # 本机自测：剪贴板与输入注入（需要正在运行的 meshd）
@@ -54,6 +54,8 @@ cargo run -q -p meshdesk-daemon -- inject '{"type":"input.pointer","dx":10,"dy":
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+# 注意：cargo test 不会重建 target/debug/meshd。改了 daemon 代码后要
+# cargo build -p meshdesk-daemon 再重启进程，否则跑的还是旧二进制（踩过这个坑）。
 
 # 客户端
 cd app && flutter run -d linux
