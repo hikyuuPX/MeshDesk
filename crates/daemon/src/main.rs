@@ -99,8 +99,7 @@ async fn serve() -> Result<()> {
 
 fn prepare_dir() -> Result<std::path::PathBuf> {
     let dir = util::state_dir()?;
-    std::fs::create_dir_all(&dir)
-        .with_context(|| format!("无法创建配置目录 {}", dir.display()))?;
+    std::fs::create_dir_all(&dir).with_context(|| format!("无法创建配置目录 {}", dir.display()))?;
     Ok(dir)
 }
 
@@ -108,8 +107,8 @@ fn load_config(path: &Path) -> Result<Config> {
     if !path.exists() {
         return Ok(Config::default());
     }
-    let raw = std::fs::read_to_string(path)
-        .with_context(|| format!("无法读取 {}", path.display()))?;
+    let raw =
+        std::fs::read_to_string(path).with_context(|| format!("无法读取 {}", path.display()))?;
     Config::from_toml(&raw).map_err(Into::into)
 }
 

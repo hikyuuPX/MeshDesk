@@ -68,11 +68,7 @@ async fn get_config(
     Ok(Json(json!(config)))
 }
 
-async fn events(
-    headers: HeaderMap,
-    State(st): State<AppState>,
-    ws: WebSocketUpgrade,
-) -> Response {
+async fn events(headers: HeaderMap, State(st): State<AppState>, ws: WebSocketUpgrade) -> Response {
     if let Err(err) = auth(&headers, &st) {
         return err.into_response();
     }
