@@ -1,7 +1,13 @@
 //! `meshd`：MeshDesk 守护进程入口。
 
 mod client;
+mod discovery;
 mod ipc;
+mod link;
+mod link_server;
+mod pairing;
+mod peers;
+mod session;
 mod state;
 mod util;
 
@@ -40,6 +46,29 @@ enum Command {
     Clip {
         #[command(subcommand)]
         action: Option<ClipCommand>,
+    },
+    /// 列出发现到与已配对的对端
+    Devices,
+    /// 在本机生成配对码（node 侧，120 秒有效）
+    PairCode,
+    /// 用对端显示的配对码完成配对（hub 侧）
+    Pair {
+        /// 对端 id（见 `meshd devices`）
+        peer: String,
+        /// 对端显示的 6 位码
+        code: String,
+    },
+    /// 与已配对设备建立数据链路（hub 侧）
+    Connect {
+        /// 对端 id
+        peer: String,
+    },
+    /// 断开当前数据链路
+    Disconnect,
+    /// 把一条输入事件转发到当前链路（hub 侧，自测用）
+    Forward {
+        /// 例如 {"type":"input.pointer","dx":10,"dy":0}
+        event: String,
     },
 }
 
@@ -81,6 +110,12 @@ async fn main() -> Result<()> {
             expect_success(status, &body)
         }
         Command::Clip { action } => clip(action.unwrap_or(ClipCommand::Get)),
+        Command::Devices => devices(),
+        Command::PairCode => pair_code(),
+        Command::Pair { peer, code } => pair(peer, code),
+        Command::Connect { peer } => connect(peer),
+        Command::Disconnect => disconnect(),
+        Command::Forward { event } => forward(event),
     }
 }
 
@@ -106,6 +141,80 @@ fn clip(action: ClipCommand) -> Result<()> {
             expect_success(status, &body)
         }
     }
+}
+
+fn devices() -> Result<()> {
+    let client = client::Client::connect()?;
+    let (status, body) = client.get("/api/v1/devices")?;
+    expect_success(status, &body)?;
+    let peers: Vec<serde_json::Value> = serde_json::from_str(&body).context("响应不是合法 JSON")?;
+    if peers.is_empty() {
+        println!("还没有发现任何设备。确认另一台机器也在运行 meshd，且在同一网段。");
+        return Ok(());
+    }
+    println!(
+        "{:<20} {:<16} {:<8} {:<10} {:<24} {}",
+        "ID", "名称", "平台", "配对", "地址", "在线"
+    );
+    for peer in peers {
+        let paired = peer["paired"].as_bool().unwrap_or(false);
+        let online = peer["online"].as_bool().unwrap_or(false);
+        println!(
+            "{:<20} {:<16} {:<8} {:<10} {:<24} {}",
+            peer["id"].as_str().unwrap_or("-"),
+            peer["name"].as_str().unwrap_or("-"),
+            peer["platform"].as_str().unwrap_or("-"),
+            if paired { "已配对" } else { "未配对" },
+            peer["address"].as_str().unwrap_or("未知"),
+            if online { "是" } else { "否" },
+        );
+    }
+    Ok(())
+}
+
+fn pair_code() -> Result<()> {
+    let client = client::Client::connect()?;
+    let (status, body) = client.post_json("/api/v1/pairing", "{}")?;
+    expect_success(status, &body)?;
+    let value: serde_json::Value = serde_json::from_str(&body).context("响应不是合法 JSON")?;
+    let code = value["code"].as_str().unwrap_or_default();
+    let remaining = value["remaining_s"].as_u64().unwrap_or(0);
+    println!("配对码：{code}（{remaining} 秒内有效）");
+    println!("在另一台机器上执行：meshd pair <本机 id> {code}");
+    Ok(())
+}
+
+fn pair(peer: String, code: String) -> Result<()> {
+    let client = client::Client::connect()?;
+    let payload = serde_json::json!({ "peer_id": peer, "code": code }).to_string();
+    let (status, body) = client.post_json("/api/v1/pair", &payload)?;
+    expect_success(status, &body)?;
+    let value: serde_json::Value = serde_json::from_str(&body).context("响应不是合法 JSON")?;
+    println!("配对成功：{}", value["name"].as_str().unwrap_or(&peer));
+    Ok(())
+}
+
+fn connect(peer: String) -> Result<()> {
+    let client = client::Client::connect()?;
+    let payload = serde_json::json!({ "peer_id": peer }).to_string();
+    let (status, body) = client.post_json("/api/v1/sessions", &payload)?;
+    expect_success(status, &body)?;
+    println!("链路已建立：{peer}");
+    Ok(())
+}
+
+fn disconnect() -> Result<()> {
+    let client = client::Client::connect()?;
+    let (status, body) = client.delete("/api/v1/sessions")?;
+    expect_success(status, &body)?;
+    println!("链路已断开");
+    Ok(())
+}
+
+fn forward(event: String) -> Result<()> {
+    let client = client::Client::connect()?;
+    let (status, body) = client.post_json("/api/v1/forward", &event)?;
+    expect_success(status, &body)
 }
 
 fn expect_success(status: u16, body: &str) -> Result<()> {
@@ -142,9 +251,18 @@ async fn serve() -> Result<()> {
         }
         None => {
             tracing::warn!("没有可用的图形后端：输入只记录不注入，剪贴板使用进程内实现");
-            AppState::new(config, identity, token)
+            AppState::new_persistent(config, identity, token)
         }
     };
+    discovery::spawn(state.clone());
+    {
+        let link_state = state.clone();
+        tokio::spawn(async move {
+            if let Err(err) = link_server::serve(link_state).await {
+                tracing::error!(error = %err, "对端链路监听已停止");
+            }
+        });
+    }
     let listener = tokio::net::TcpListener::bind(&listen)
         .await
         .with_context(|| format!("无法监听 {listen}"))?;

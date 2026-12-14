@@ -41,10 +41,14 @@ Flutter UI / CLI 与 `meshd` 之间的契约。M0 用回环 TCP，M1 换成 Unix
 {
   "device": { "id": "a1b2…", "name": "pc-a", "platform": "linux", "role": "hub" },
   "listen": "127.0.0.1:47800",
+  "peers_discovered": 2,
   "paired_peers": 1,
-  "active_sessions": 0,
+  "active_session": "c3d4…",
   "input_backend": "x11-xtest"
 }
+```
+
+`active_session` 为当前出站链路的对端 id，没有会话时为 `null`。
 ```
 
 ### `GET /api/v1/devices`
@@ -55,22 +59,50 @@ Flutter UI / CLI 与 `meshd` 之间的契约。M0 用回环 TCP，M1 换成 Unix
     "id": "c3d4…",
     "name": "pc-c",
     "platform": "windows",
-    "address": "192.168.1.22:47800",
     "role": "node",
-    "capabilities": ["input_injection", "screen_capture", "virtual_display", "h264"],
+    "address": "192.168.1.22:47812",
     "paired": true,
-    "online": true,
-    "last_seen": "2026-12-14T16:00:00Z"
+    "online": true
   }
 ]
 ```
 
-`capabilities` 枚举：`input_injection` `screen_capture` `virtual_display` `clipboard`
-`h264` `hevc` `av1`。
+`address` 是对端链路地址（`ip:link_port`），未发现到 IP 时为 `null`。
+`online` 表示最近 10 秒内还收到过它的信标或链路消息。
 
-### `POST /api/v1/pair`
+能力协商（`capabilities`）还没接上，M2 只返回当前实现的字段。
 
-请求：`{ "code": "123456" }`。M0 返回 501。
+### `POST /api/v1/pair`（hub 侧）
+
+请求：`{ "peer_id": "c3d4…", "code": "123456" }`。
+
+连接对端链路端口，提交配对码；对端校验通过后下发共享密钥，双方写入
+`peers.json`（0600）。配对码错或过期返回 `409`。
+
+### `GET|POST /api/v1/pairing`（node 侧）
+
+`POST` 生成新的 6 位码，`GET` 查看当前码：
+
+```json
+{ "active": true, "code": "123456", "remaining_s": 118 }
+```
+
+未生成或已过期时 `active` 为 `false`。码 120 秒有效、用后即焚。
+
+### `POST|DELETE /api/v1/sessions`（hub 侧）
+
+`POST { "peer_id": "c3d4…" }`：与已配对设备建立数据链路，成功返回
+`{ "active": true, "peer_id": "…" }`。未配对、不知道地址、对端拒绝鉴权都返回 `409`。
+
+`DELETE`：断开当前链路，返回 `{ "active": false, "peer_id": "…" }`。
+
+### `POST /api/v1/forward`（hub 侧）
+
+请求体是一条输入事件，转发到当前链路。成功 `204`；没有活动会话 `409`。
+
+```json
+{ "type": "input.key", "code": "a", "pressed": true }
+```
 
 ### `POST /api/v1/inject`
 
@@ -84,7 +116,8 @@ Flutter UI / CLI 与 `meshd` 之间的契约。M0 用回环 TCP，M1 换成 Unix
 
 ### `GET /api/v1/clipboard` / `PUT /api/v1/clipboard`
 
-M1 只同步文本。
+M1 只同步文本。M2 起，`PUT` 在有活动链路时会把文本顺便推给对端（对端只写本地，
+不会回推，避免回环）；推送失败不影响本地写入的返回码。
 
 ```json
 // GET：剪贴板为空时 text 为 null

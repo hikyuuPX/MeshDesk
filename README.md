@@ -9,15 +9,15 @@ MeshDesk 把「软件 KVM（键鼠跨屏）」和「低延迟串流（远程出�
 - 数据面（输入注入、屏幕采集、编解码、传输）：Rust 守护进程，后续走 QUIC
 - 表现层（托盘、设置、设备列表、串流控制）：Flutter 客户端 `app/`
 
-> 状态：**M1 本机可控**。协议、目录、CI 已就位；Linux X11 下已能注入键鼠、读写剪贴板。
-> 跨机传输（M2）尚未实现。
+> 状态：**M2 跨机可控**。两台机器之间已能发现、配对、建立链路并把输入与文本剪贴板送到对端；
+> hub 侧的输入抓取（自动跨屏切换）还没做，目前用 `meshd forward` 手动验证。
 
 ## 目录
 
 ```
 crates/core/    协议类型、配置、发现与布局（纯 Rust，无平台依赖）
 crates/input/   输入注入与剪贴板后端（X11 XTEST / 占位实现）
-crates/daemon/  meshd：本地 IPC 服务、设备状态、配对
+crates/daemon/  meshd：IPC、发现、配对、链路、会话、后端装配
 app/            Flutter 客户端（仅 UI，不碰数据面）
 docs/           设计与接口文档
 ```
@@ -33,7 +33,7 @@ docs/           设计与接口文档
 需要 Rust stable 与 Flutter 3.44+。
 
 ```bash
-# Rust（一次性）
+# Rust（一次性；Debian/Ubuntu 也可以直接 apt install rustc cargo）
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
 source "$HOME/.cargo/env"
 
@@ -45,10 +45,11 @@ curl -H "Authorization: Bearer $(cat ~/.config/meshdesk/token)" http://127.0.0.1
 cargo run -q -p meshdesk-daemon -- clip get
 cargo run -q -p meshdesk-daemon -- clip set "hello from meshd"
 cargo run -q -p meshdesk-daemon -- inject '{"type":"input.pointer","dx":10,"dy":0}'
+```
 
+后端选择见 [ARCHITECTURE.md](ARCHITECTURE.md)：`DISPLAY` 存在时用 X11（XTEST），否则降级为只记录不注入。
 
-ARCHITECTURE.md 里有后端选择的说明：`DISPLAY` 存在时用 X11（XTEST），否则降级为只记录不注入。
-
+```bash
 # 校验
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
@@ -58,11 +59,33 @@ cargo test --workspace
 cd app && flutter run -d linux
 ```
 
+## 两台机器（M2）
+
+两台机器在同一网段、都跑着 `meshd` 即可。广播只在同一网段生效，跨网段要等 M3 的中继/手动地址。
+
+```bash
+# B 机（被控，node）：生成配对码
+meshd pair-code              # 打印 6 位码，120 秒内有效、用后即焚
+
+# A 机（键鼠所在，hub）：发现 → 配对 → 建链路
+meshd devices                # 列表里能看到 B 的 id、地址、配对状态
+meshd pair <B 的 id> 123456
+meshd connect <B 的 id>
+
+# 验证：事件与剪贴板真的到了 B
+meshd forward '{"type":"input.pointer","dx":40,"dy":0}'
+meshd clip set "hello from A"   # B 的剪贴板会同步
+
+meshd disconnect             # 收工
+```
+
+对端表在 `~/.config/meshdesk/peers.json`（0600），只保存已配对设备与密钥。
+
 ## 平台
 
 | 平台 | M0 | 目标 |
 | --- | --- | --- |
 | Linux X11 | 输入注入 ✓、剪贴板 ✓ | 串流（M3） |
-| Windows 10/11 | 骨架 | 输入注入 + 虚拟显示（M2/M3） |
+| Windows 10/11 | 骨架 | 输入注入 + 虚拟显示（M2.5 / M3） |
 | Linux Wayland | 经 XWayland 部分可用 | 实验性（M6） |
 | macOS | 不支持 | 延后（M6 之后） |

@@ -7,6 +7,10 @@ use meshdesk_core::config::Config;
 use meshdesk_core::protocol::{DeviceIdentity, InputEvent};
 use meshdesk_input::{Clipboard, InputError, InputSink};
 
+use crate::pairing::Pairing;
+use crate::peers::PeerStore;
+use crate::session::Sessions;
+
 /// 只读状态，克隆只增加引用计数。
 #[derive(Clone)]
 pub struct AppState {
@@ -21,19 +25,34 @@ struct Inner {
     input: Mutex<Box<dyn InputSink>>,
     clipboard: Mutex<Box<dyn Clipboard>>,
     input_backend: &'static str,
+    peers: PeerStore,
+    pairing: Pairing,
+    sessions: Sessions,
 }
 
 impl AppState {
-    /// 无图形会话时的默认状态：事件只被记录，不真正注入。
+    /// 无图形会话时的默认状态：事件只被记录，不真正注入，也不落盘。
+    #[cfg(test)]
     pub fn new(config: Config, identity: DeviceIdentity, token: String) -> Self {
-        let input = meshdesk_input::NullInputSink::default();
-        let clipboard = meshdesk_input::MemoryClipboard::default();
-        Self::with_backends(
+        Self::build(
             config,
             identity,
             token,
-            Box::new(input),
-            Box::new(clipboard),
+            Box::new(meshdesk_input::NullInputSink::default()),
+            Box::new(meshdesk_input::MemoryClipboard::default()),
+            PeerStore::in_memory(),
+        )
+    }
+
+    /// 无图形后端但需要持久化对端表（serve 的降级路径）。
+    pub fn new_persistent(config: Config, identity: DeviceIdentity, token: String) -> Self {
+        Self::build(
+            config,
+            identity,
+            token,
+            Box::new(meshdesk_input::NullInputSink::default()),
+            Box::new(meshdesk_input::MemoryClipboard::default()),
+            default_peer_store(),
         )
     }
 
@@ -43,6 +62,24 @@ impl AppState {
         token: String,
         input: Box<dyn InputSink>,
         clipboard: Box<dyn Clipboard>,
+    ) -> Self {
+        Self::build(
+            config,
+            identity,
+            token,
+            input,
+            clipboard,
+            default_peer_store(),
+        )
+    }
+
+    fn build(
+        config: Config,
+        identity: DeviceIdentity,
+        token: String,
+        input: Box<dyn InputSink>,
+        clipboard: Box<dyn Clipboard>,
+        peers: PeerStore,
     ) -> Self {
         let input_backend = input.backend();
         Self {
@@ -54,8 +91,34 @@ impl AppState {
                 input: Mutex::new(input),
                 clipboard: Mutex::new(clipboard),
                 input_backend,
+                peers,
+                pairing: Pairing::new(),
+                sessions: Sessions::default(),
             }),
         }
+    }
+
+    pub fn peers(&self) -> &PeerStore {
+        &self.inner.peers
+    }
+
+    pub fn pairing(&self) -> &Pairing {
+        &self.inner.pairing
+    }
+
+    pub fn sessions(&self) -> &Sessions {
+        &self.inner.sessions
+    }
+
+    /// 对端链路端口，从 `link_listen` 里解析出来用于广播。
+    pub fn link_port(&self) -> u16 {
+        self.inner
+            .config
+            .link_listen
+            .rsplit(':')
+            .next()
+            .and_then(|port| port.parse().ok())
+            .unwrap_or(meshdesk_core::protocol::DISCOVERY_PORT + 1)
     }
 
     pub fn config(&self) -> &Config {
@@ -88,6 +151,17 @@ impl AppState {
 
     pub fn clipboard_set(&self, text: &str) -> Result<(), InputError> {
         lock(&self.inner.clipboard).set_text(text)
+    }
+}
+
+/// 对端表落盘位置：`<state_dir>/peers.json`；拿不到目录就退化为内存表。
+fn default_peer_store() -> PeerStore {
+    match crate::util::state_dir() {
+        Ok(dir) => PeerStore::load(dir.join("peers.json")),
+        Err(err) => {
+            tracing::warn!(error = %err, "无法确定配置目录，对端表只保存在内存中");
+            PeerStore::in_memory()
+        }
     }
 }
 

@@ -28,7 +28,7 @@
 | --- | --- | --- |
 | `meshdesk-core` | 协议类型、配置模型、布局计算、发现抽象 | 纯 Rust，无 tokio、无平台 API |
 | `meshdesk-input` | 输入注入与剪贴板后端（`InputSink` / `Clipboard` trait） | 只依赖 core；平台 API 收敛在此 |
-| `meshdesk-daemon` | 本地 IPC、状态机、后端装配、传输 | 允许 tokio/axum/platform |
+| `meshdesk-daemon` | 本地 IPC、发现、配对、链路、会话状态、后端装配 | 允许 tokio/axum/platform |
 
 平台相关实现放在 `meshdesk-input` 里（`x11.rs`、将来的 `windows.rs`、`wayland.rs`），
 daemon 只做运行时探测与降级：`DISPLAY` 存在就装配 X11 后端，否则退回 `NullInputSink` / `MemoryClipboard`，
@@ -38,7 +38,26 @@ daemon 只做运行时探测与降级：`DISPLAY` 存在就装配 X11 后端，�
 
 - **控制面**：JSON over 本地 HTTP/WS。发现、配对、布局、能力协商、状态查询。
 - **数据面**：QUIC（`quinn`）点对点直连。输入走不可靠 datagram；视频走单向流；
-  剪贴板走带确认的小消息。M0 只有控制面骨架。
+  剪贴板走带确认的小消息。
+
+M2 先落地一条**可用但朴素**的数据通路：TCP + 长度前缀 JSON（`crates/daemon/src/link.rs`），
+单连接、单会话。选它的理由是先把“发现 → 配对 → 鉴权 → 远端注入”整条链路打通并在真机上验证，
+QUIC 换进来时只替换 `link.rs` 与 `session.rs` 两层，协议消息形状不变。
+
+## 发现与配对（M2）
+
+三段式，全部在局域网内、不依赖服务器：
+
+1. **发现**：每 3 秒向 `255.255.255.255:47801` 广播 `Beacon`（设备身份 + 链路端口）。
+   收到的人写进对端表，超过 10 秒无消息即视为离线。广播只在同一网段有效。
+2. **配对**：node 侧生成 6 位码（120 秒、一次性），hub 用码发起 `pair.request`；
+   node 校验后生成本地随机密钥，通过 `pair.accept` 下发。双方把 `{id, address, secret}`
+   写入 `~/.config/meshdesk/peers.json`（0600）。配对码是唯一的带外信任来源。
+3. **链路**：hub 连 node 的 `link_listen`，先 `auth` 提交密钥（常数时间比较），
+   `auth.ok` 之后同一连接上跑 `input` / `clipboard` / `ping`。任一方向断开即销毁会话。
+
+安全边界：未配对设备只能看到广播，无法建立链路；密钥只在本机文件里，不上网。
+M2 的明文 TCP 只适合可信局域网，QUIC + TLS 在 M3 换入。
 
 原则：**UI 进程永不进入数据路径**。串流画面若嵌入 Flutter，只接受外部纹理句柄，
 不做像素拷回。
@@ -52,6 +71,7 @@ daemon 只做运行时探测与降级：`DISPLAY` 存在就装配 X11 后端，�
 ## 安全模型
 
 - 配对：6 位码，短时效 + 尝试限速；配对成功后用自签证书固定（cert pinning）。
+  M2 的密钥由 node 生成、32 字节随机，比较走常数时间实现。
 - 会话：QUIC + TLS 1.3，证书指纹来自配对阶段，不依赖 CA。
 - 本地 API：token 校验 + 仅回环地址；token 权限 0600。
 - 默认拒绝：未配对设备只能看到发现广播，不能发起会话。
@@ -74,8 +94,9 @@ M3 换成与布局无关的物理键位码。
 | 里程碑 | 内容 | 本仓库落点 |
 | --- | --- | --- |
 | M0 | 文档、协议、骨架、CI | 当前 |
-| M1 | Linux↔Linux X11 输入 + 剪贴板 | `crates/input`（本机侧）；跨机传输待 M2 |
-| M2 | Windows 输入注入 | `daemon/platform/windows` |
+| M1 | Linux X11 输入注入 + 文本剪贴板 | `crates/input`（本机侧） |
+| M2 | 局域网发现、配对、链路、远端注入 | `daemon/{discovery,pairing,link,session}.rs` |
+| M2.5 | Windows 输入注入 | `crates/input/src/windows.rs` |
 | M3 | 1080p60 串流 | `daemon/media` + QUIC |
 | M4 | 4K120、虚拟显示驱动 | `driver/iddcx` |
 | M5 | 签名安装包、自动更新 | `packaging/` |

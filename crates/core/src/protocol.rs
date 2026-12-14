@@ -190,6 +190,171 @@ pub enum DaemonEvent {
     },
 }
 
+/// UDP 发现广播端口。
+pub const DISCOVERY_PORT: u16 = 47801;
+/// 发现与对端帧的 schema 版本。
+pub const PEER_SCHEMA: u32 = 1;
+
+fn peer_schema() -> u32 {
+    PEER_SCHEMA
+}
+
+/// 局域网发现信标，周期性广播到 `255.255.255.255:DISCOVERY_PORT`。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Beacon {
+    #[serde(default = "peer_schema")]
+    pub schema: u32,
+    pub version: String,
+    pub device: DeviceIdentity,
+    /// 对端可连的 TCP 端口：配对与链路共用。
+    pub link_port: u16,
+}
+
+/// 两台机器之间的帧消息（配对、鉴权、输入转发）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum PeerMessage {
+    /// hub → node：请求配对，携带 node 上显示的 6 位码。
+    #[serde(rename = "pair.request")]
+    PairRequest {
+        #[serde(default = "peer_schema")]
+        schema: u32,
+        device: DeviceIdentity,
+        code: String,
+    },
+    /// node → hub：配对通过，下发共享密钥。
+    #[serde(rename = "pair.accept")]
+    PairAccept {
+        #[serde(default = "peer_schema")]
+        schema: u32,
+        device: DeviceIdentity,
+        secret: String,
+    },
+    #[serde(rename = "pair.reject")]
+    PairReject {
+        #[serde(default = "peer_schema")]
+        schema: u32,
+        reason: String,
+    },
+    /// 已配对设备建立链路时的鉴权。
+    #[serde(rename = "auth")]
+    Auth {
+        #[serde(default = "peer_schema")]
+        schema: u32,
+        device_id: String,
+        secret: String,
+    },
+    #[serde(rename = "auth.ok")]
+    AuthOk {
+        #[serde(default = "peer_schema")]
+        schema: u32,
+    },
+    #[serde(rename = "auth.fail")]
+    AuthFail {
+        #[serde(default = "peer_schema")]
+        schema: u32,
+        reason: String,
+    },
+    #[serde(rename = "input")]
+    Input {
+        #[serde(default = "peer_schema")]
+        schema: u32,
+        event: InputEvent,
+    },
+    #[serde(rename = "clipboard")]
+    Clipboard {
+        #[serde(default = "peer_schema")]
+        schema: u32,
+        text: String,
+    },
+    #[serde(rename = "ping")]
+    Ping {
+        #[serde(default = "peer_schema")]
+        schema: u32,
+    },
+    #[serde(rename = "pong")]
+    Pong {
+        #[serde(default = "peer_schema")]
+        schema: u32,
+    },
+}
+
+impl PeerMessage {
+    /// 消息类型名，日志与错误信息里用。
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::PairRequest { .. } => "pair.request",
+            Self::PairAccept { .. } => "pair.accept",
+            Self::PairReject { .. } => "pair.reject",
+            Self::Auth { .. } => "auth",
+            Self::AuthOk { .. } => "auth.ok",
+            Self::AuthFail { .. } => "auth.fail",
+            Self::Input { .. } => "input",
+            Self::Clipboard { .. } => "clipboard",
+            Self::Ping { .. } => "ping",
+            Self::Pong { .. } => "pong",
+        }
+    }
+
+    pub fn pair_request(device: DeviceIdentity, code: impl Into<String>) -> Self {
+        Self::PairRequest {
+            schema: PEER_SCHEMA,
+            device,
+            code: code.into(),
+        }
+    }
+
+    pub fn pair_accept(device: DeviceIdentity, secret: impl Into<String>) -> Self {
+        Self::PairAccept {
+            schema: PEER_SCHEMA,
+            device,
+            secret: secret.into(),
+        }
+    }
+
+    pub fn pair_reject(reason: impl Into<String>) -> Self {
+        Self::PairReject {
+            schema: PEER_SCHEMA,
+            reason: reason.into(),
+        }
+    }
+
+    pub fn auth(device_id: impl Into<String>, secret: impl Into<String>) -> Self {
+        Self::Auth {
+            schema: PEER_SCHEMA,
+            device_id: device_id.into(),
+            secret: secret.into(),
+        }
+    }
+
+    pub fn auth_ok() -> Self {
+        Self::AuthOk {
+            schema: PEER_SCHEMA,
+        }
+    }
+
+    pub fn auth_fail(reason: impl Into<String>) -> Self {
+        Self::AuthFail {
+            schema: PEER_SCHEMA,
+            reason: reason.into(),
+        }
+    }
+
+    pub fn input(event: InputEvent) -> Self {
+        Self::Input {
+            schema: PEER_SCHEMA,
+            event,
+        }
+    }
+
+    pub fn clipboard(text: impl Into<String>) -> Self {
+        Self::Clipboard {
+            schema: PEER_SCHEMA,
+            text: text.into(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

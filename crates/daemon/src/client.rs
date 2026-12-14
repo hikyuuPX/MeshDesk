@@ -44,6 +44,10 @@ impl Client {
         self.request("PUT", path, Some(body))
     }
 
+    pub fn delete(&self, path: &str) -> Result<(u16, String)> {
+        self.request("DELETE", path, None)
+    }
+
     fn request(&self, method: &str, path: &str, body: Option<&str>) -> Result<(u16, String)> {
         let mut stream = TcpStream::connect(&self.addr)
             .with_context(|| format!("无法连接 {}，meshd 是否在运行？", self.addr))?;

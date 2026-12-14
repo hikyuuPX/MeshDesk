@@ -24,6 +24,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/status", get(status))
         .route("/api/v1/devices", get(devices))
         .route("/api/v1/pair", post(pair))
+        .route("/api/v1/pairing", get(pairing_status).post(pairing_issue))
+        .route("/api/v1/sessions", post(session_start).delete(session_stop))
+        .route("/api/v1/forward", post(forward))
         .route("/api/v1/config", get(get_config))
         .route("/api/v1/events", get(events))
         .route("/api/v1/inject", post(inject))
@@ -46,21 +49,125 @@ async fn status(headers: HeaderMap, State(st): State<AppState>) -> Result<Json<V
     Ok(Json(json!({
         "device": device,
         "listen": config.listen,
-        "paired_peers": config.peers.len(),
-        "active_sessions": 0,
+        "peers_discovered": st.peers().len(),
+        "paired_peers": st.peers().paired_len(),
+        "active_session": st.sessions().active_peer(),
         "input_backend": st.input_backend(),
     })))
 }
 
 async fn devices(headers: HeaderMap, State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
     auth(&headers, &st)?;
-    // M0 没有发现后端，返回空列表。
-    Ok(Json(json!([])))
+    let list: Vec<Value> = st
+        .peers()
+        .snapshot()
+        .into_iter()
+        .map(|peer| {
+            json!({
+                "id": peer.id,
+                "name": peer.name,
+                "platform": peer.platform,
+                "role": peer.role,
+                "address": peer.endpoint(),
+                "paired": peer.paired(),
+                "online": peer.online(),
+            })
+        })
+        .collect();
+    Ok(Json(json!(list)))
 }
 
-async fn pair(headers: HeaderMap, State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
+#[derive(Debug, serde::Deserialize)]
+struct PairBody {
+    peer_id: String,
+    code: String,
+}
+
+/// hub 侧：用对端显示的 6 位码完成配对。
+async fn pair(
+    headers: HeaderMap,
+    State(st): State<AppState>,
+    Json(body): Json<PairBody>,
+) -> Result<Json<Value>, ApiError> {
     auth(&headers, &st)?;
-    Err(ApiError::NotImplemented)
+    if body.code.len() != 6 || !body.code.chars().all(|c| c.is_ascii_digit()) {
+        return Err(ApiError::BadRequest("配对码应为 6 位数字".to_string()));
+    }
+    let name = crate::session::pair_with(&st, &body.peer_id, &body.code)
+        .await
+        .map_err(|err| ApiError::Internal(err.to_string()))?;
+    Ok(Json(
+        json!({ "peer_id": body.peer_id, "name": name, "paired": true }),
+    ))
+}
+
+/// node 侧：查看当前配对码与剩余秒数。
+async fn pairing_status(
+    headers: HeaderMap,
+    State(st): State<AppState>,
+) -> Result<Json<Value>, ApiError> {
+    auth(&headers, &st)?;
+    match st.pairing().current() {
+        Some((code, remaining)) => Ok(Json(
+            json!({ "active": true, "code": code, "remaining_s": remaining }),
+        )),
+        None => Ok(Json(json!({ "active": false }))),
+    }
+}
+
+/// node 侧：生成新的配对码（旧的立即失效）。
+async fn pairing_issue(
+    headers: HeaderMap,
+    State(st): State<AppState>,
+) -> Result<Json<Value>, ApiError> {
+    auth(&headers, &st)?;
+    let code = st.pairing().issue();
+    let remaining = st.pairing().current().map(|(_, s)| s).unwrap_or(0);
+    Ok(Json(
+        json!({ "active": true, "code": code, "remaining_s": remaining }),
+    ))
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct SessionBody {
+    peer_id: String,
+}
+
+/// hub 侧：与已配对设备建立数据链路。
+async fn session_start(
+    headers: HeaderMap,
+    State(st): State<AppState>,
+    Json(body): Json<SessionBody>,
+) -> Result<Json<Value>, ApiError> {
+    auth(&headers, &st)?;
+    let peer_id = crate::session::connect(&st, &body.peer_id)
+        .await
+        .map_err(|err| ApiError::Conflict(err.to_string()))?;
+    Ok(Json(json!({ "active": true, "peer_id": peer_id })))
+}
+
+async fn session_stop(
+    headers: HeaderMap,
+    State(st): State<AppState>,
+) -> Result<Json<Value>, ApiError> {
+    auth(&headers, &st)?;
+    match st.sessions().stop() {
+        Some(peer_id) => Ok(Json(json!({ "active": false, "peer_id": peer_id }))),
+        None => Ok(Json(json!({ "active": false }))),
+    }
+}
+
+/// hub 侧：把一条输入事件转发到当前会话。
+async fn forward(
+    headers: HeaderMap,
+    State(st): State<AppState>,
+    Json(event): Json<InputEvent>,
+) -> Result<StatusCode, ApiError> {
+    auth(&headers, &st)?;
+    st.sessions()
+        .send(event)
+        .map_err(|err| ApiError::Conflict(err.to_string()))?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// 把一条输入事件注入本机。M1 用于自测，M2 起由数据面调用同一实现。
@@ -95,6 +202,13 @@ async fn clipboard_set(
 ) -> Result<StatusCode, ApiError> {
     auth(&headers, &st)?;
     st.clipboard_set(&body.text).map_err(ApiError::Backend)?;
+    // 有活动链路时同步推到对端；对端只写本地剪贴板，不会再推回来。
+    if st.sessions().active_peer().is_some() {
+        // 推送失败不影响本地写入结果，只记日志：剪贴板是尽力而为。
+        if let Err(err) = st.sessions().send_clipboard(body.text.clone()) {
+            tracing::warn!(error = %err, "剪贴板推送失败");
+        }
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -176,7 +290,9 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 #[derive(Debug)]
 enum ApiError {
     Unauthorized,
-    NotImplemented,
+    BadRequest(String),
+    Conflict(String),
+    Internal(String),
     Backend(InputError),
 }
 
@@ -188,11 +304,9 @@ impl IntoResponse for ApiError {
                 "unauthorized",
                 "缺少或错误的 Bearer token".to_string(),
             ),
-            Self::NotImplemented => (
-                StatusCode::NOT_IMPLEMENTED,
-                "not_implemented",
-                "该能力尚未实现".to_string(),
-            ),
+            Self::BadRequest(message) => (StatusCode::BAD_REQUEST, "bad_request", message),
+            Self::Conflict(message) => (StatusCode::CONFLICT, "conflict", message),
+            Self::Internal(message) => (StatusCode::INTERNAL_SERVER_ERROR, "internal", message),
             Self::Backend(err) => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 "backend_error",

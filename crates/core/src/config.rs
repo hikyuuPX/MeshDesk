@@ -14,6 +14,8 @@ pub struct Config {
     pub role: Role,
     /// 本地 API 监听地址；M1 起改为 socket 路径。
     pub listen: String,
+    /// 对端链路监听地址（局域网可访问）。
+    pub link_listen: String,
     pub discovery: DiscoveryConfig,
     /// 虚拟屏布局（像素坐标），决定键鼠跨屏的边界。
     pub layout: Vec<ScreenRect>,
@@ -25,6 +27,8 @@ pub struct Config {
 pub struct DiscoveryConfig {
     pub enabled: bool,
     pub service: String,
+    /// UDP 广播端口，默认 [`crate::protocol::DISCOVERY_PORT`]。
+    pub port: u16,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -40,9 +44,13 @@ pub struct ScreenRect {
 pub struct PeerConfig {
     pub id: String,
     pub name: String,
+    /// 对端链路地址 `ip:port`。
     pub address: String,
     #[serde(default)]
     pub auto_connect: bool,
+    /// 配对时下发的共享密钥，鉴权链路用。
+    #[serde(default)]
+    pub secret: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -60,6 +68,7 @@ impl Default for Config {
             device_name: hostname(),
             role: Role::Hub,
             listen: "127.0.0.1:47800".to_string(),
+            link_listen: "0.0.0.0:47802".to_string(),
             discovery: DiscoveryConfig::default(),
             layout: Vec::new(),
             peers: Vec::new(),
@@ -72,6 +81,7 @@ impl Default for DiscoveryConfig {
         Self {
             enabled: true,
             service: "meshdesk".to_string(),
+            port: crate::protocol::DISCOVERY_PORT,
         }
     }
 }
