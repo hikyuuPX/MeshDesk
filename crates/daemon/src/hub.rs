@@ -110,6 +110,8 @@ pub struct Router {
     self_id: String,
     position: (f64, f64),
     active: Option<String>,
+    /// 注入后端能不能绝对定位光标：XTEST 可以，uinput 合成设备只能相对移动。
+    absolute_pointer: bool,
 }
 
 impl Router {
@@ -156,7 +158,13 @@ impl Router {
             self_id: self_id.to_string(),
             position,
             active,
+            absolute_pointer: true,
         }
+    }
+
+    /// 告诉路由器注入后端是否有绝对定位能力；没有时本机事件按相对增量下发。
+    pub fn set_absolute_pointer(&mut self, absolute: bool) {
+        self.absolute_pointer = absolute;
     }
 
     pub fn position(&self) -> (f64, f64) {
@@ -278,11 +286,23 @@ impl Router {
             InputEvent::Pointer { dx, dy, .. } => {
                 let step = self.step(*dx, *dy);
                 match &step.target {
-                    Target::Local => Routed::Local(InputEvent::Pointer {
-                        dx: step.position.0,
-                        dy: step.position.1,
-                        absolute: true,
-                    }),
+                    Target::Local => {
+                        // uinput 只能相对移动：下发夹取后的真实增量，而不是绝对坐标。
+                        let event = if self.absolute_pointer {
+                            InputEvent::Pointer {
+                                dx: step.position.0,
+                                dy: step.position.1,
+                                absolute: true,
+                            }
+                        } else {
+                            InputEvent::Pointer {
+                                dx: step.delta.0,
+                                dy: step.delta.1,
+                                absolute: false,
+                            }
+                        };
+                        Routed::Local(event)
+                    }
                     Target::Remote(peer) => {
                         let warp = if step.switched {
                             self.screens
@@ -510,6 +530,55 @@ mod tests {
     }
 
     #[test]
+    fn relative_backend_gets_deltas_not_absolute_coordinates() {
+        let mut router = Router::new(&layout(), "self", None, Some((100.0, 100.0)));
+        router.set_absolute_pointer(false);
+        let routed = router.route(&InputEvent::Pointer {
+            dx: 7.0,
+            dy: -3.0,
+            absolute: false,
+        });
+        match routed {
+            Routed::Local(InputEvent::Pointer { dx, dy, absolute }) => {
+                assert_eq!((dx, dy, absolute), (7.0, -3.0, false));
+            }
+            other => panic!("意外路由：{other:?}"),
+        }
+        // 绝对后端仍然收到绝对坐标（XTEST 需要它来 warp）。
+        let mut router = Router::new(&layout(), "self", None, Some((100.0, 100.0)));
+        let routed = router.route(&InputEvent::Pointer {
+            dx: 7.0,
+            dy: -3.0,
+            absolute: false,
+        });
+        match routed {
+            Routed::Local(InputEvent::Pointer { dx, dy, absolute }) => {
+                assert_eq!((dx, dy, absolute), (107.0, 97.0, true));
+            }
+            other => panic!("意外路由：{other:?}"),
+        }
+    }
+
+    #[test]
+    fn relative_backend_clamps_delta_at_screen_edge() {
+        let mut router = Router::new(&layout(), "self", None, Some((1918.0, 500.0)));
+        router.set_absolute_pointer(false);
+        let routed = router.route(&InputEvent::Pointer {
+            dx: 50.0,
+            dy: 0.0,
+            absolute: false,
+        });
+        match routed {
+            Routed::Remote { peer, warp, .. } => {
+                assert_eq!(peer, "peer");
+                // 一步 50px 直接跨进对端 48px 处，warp 用虚拟坐标减去对端原点。
+                assert_eq!(warp, Some((48.0, 500.0)));
+            }
+            other => panic!("意外路由：{other:?}"),
+        }
+    }
+
+    #[test]
     fn layout_without_self_screen_gets_one() {
         let router = Router::new(&[], "self", Some((2560, 1440)), None);
         assert_eq!(router.screens().len(), 1);
@@ -624,7 +693,9 @@ impl AppState {
         #[cfg(target_os = "linux")]
         {
             let (size, start) = local_pointer_context();
-            let router = Router::new(&self.config().layout, &self.identity().id, size, start);
+            let mut router = Router::new(&self.config().layout, &self.identity().id, size, start);
+            // XTEST 能绝对定位；uinput 合成设备只能相对移动，本机事件要按增量下发。
+            router.set_absolute_pointer(self.input_backend() == "x11-xtest");
             debug!(
                 screens = router.screens().len(),
                 position = ?router.position(),

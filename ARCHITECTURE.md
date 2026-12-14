@@ -74,6 +74,9 @@ hub 侧的输入循环：`evdev` 独占指针 → 相对位移累加到虚拟坐
 - 跨屏瞬间先给对端发一次绝对坐标（对端本地坐标 = 虚拟坐标 − 对端屏原点），
   否则两端光标位置会差一个偏移；回到本机时同理直接 warp。
 - 对端连接失败按 2 秒退避，避免鼠标事件流把日志和重连打爆。
+- 路由器知道自己接的是哪种后端（`Router::set_absolute_pointer`）：XTEST 收绝对坐标，
+  uinput 收夹取后的相对增量。早期版本统一发绝对坐标，uinput 设备会把它当"无法执行"丢弃，
+  表现为抓取后光标完全不动——这是已经踩过的坑。
 - 注入分两个后端：X11 会话用 XTEST（可绝对定位，支持边缘越界）；Wayland 会话用
   `uinput` 合成相对坐标鼠标（`meshdesk_input::uinput::UinputSink`，设备名
   `MeshDesk Virtual Mouse`），原生 Wayland 窗口也收得到。选哪个由 `XDG_SESSION_TYPE`
