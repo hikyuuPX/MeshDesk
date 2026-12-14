@@ -81,9 +81,11 @@ hub 侧的输入循环：`evdev` 独占指针 → 相对位移累加到虚拟坐
   `uinput` 合成相对坐标鼠标（`meshdesk_input::uinput::UinputSink`，设备名
   `MeshDesk Virtual Mouse`），原生 Wayland 窗口也收得到。选哪个由 `XDG_SESSION_TYPE`
   决定，`/api/v1/status` 的 `input_backend` 暴露实际选择。
-- Wayland 下没有边缘越界：相对设备拿不到真实光标坐标，判不出"是否推到屏幕边"。
-  改用 `POST /api/v1/switch`（`meshd switch <target>`）显式切换，切换时把虚拟坐标
-  投影到目标屏边界，避免下一次移动立刻弹回。
+- Wayland 下没有绝对定位，但抓取启动时先注入一次巨大的负向增量，把光标钳制到
+  桌面左上角（`(0,0)`）——钳制边界是确定的，因此位置恢复为已知值，之后靠增量累加
+  就能准确判断越界。代价是 `capture start` 时光标会跳到左上角。
+- `POST /api/v1/switch`（`meshd switch <target>`）仍保留，用于显式切换（光标正好停在
+  边界上时），切换时把虚拟坐标投影到目标屏边界，避免下一次移动立刻弹回。
 - 键盘抓取延后到 M3：修饰键状态、按键重复、两端 XKB 布局差异需要单独设计，
   不能简单照搬指针的做法。
 

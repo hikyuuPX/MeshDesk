@@ -693,9 +693,25 @@ impl AppState {
         #[cfg(target_os = "linux")]
         {
             let (size, start) = local_pointer_context();
-            let mut router = Router::new(&self.config().layout, &self.identity().id, size, start);
             // XTEST 能绝对定位；uinput 合成设备只能相对移动，本机事件要按增量下发。
-            router.set_absolute_pointer(self.input_backend() == "x11-xtest");
+            let absolute = self.input_backend() == "x11-xtest";
+            let start = if absolute {
+                start
+            } else {
+                // 相对后端拿不到真实光标坐标，但把光标推到桌面左上角就"归零"了：
+                // 光标的钳制边界就是 (0,0)，于是之后靠增量累加就能准确判断越界。
+                let _ = self.apply_input(&InputEvent::Pointer {
+                    dx: -1.0e6,
+                    dy: -1.0e6,
+                    absolute: false,
+                });
+                Some((0.0, 0.0))
+            };
+            let mut router = Router::new(&self.config().layout, &self.identity().id, size, start);
+            router.set_absolute_pointer(absolute);
+            if !absolute {
+                info!("相对注入后端：已把光标归零到左上角，越界判断基于增量累加");
+            }
             debug!(
                 screens = router.screens().len(),
                 position = ?router.position(),
