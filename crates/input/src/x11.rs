@@ -123,6 +123,16 @@ impl X11Sink {
         Ok(())
     }
 
+    /// 按 evdev 键码直接注入：按下与抬起各自独立，不做 keysym 反查。
+    fn fake_evdev_key(&self, number: &str, pressed: bool) -> Result<(), InputError> {
+        let evcode: u32 = number
+            .parse()
+            .map_err(|_| InputError::UnknownKey(format!("evdev:{number}")))?;
+        let keycode = u8::try_from(evcode + 8)
+            .map_err(|_| InputError::UnknownKey(format!("evdev 键码越界：{evcode}")))?;
+        self.fake_key(keycode, pressed)
+    }
+
     fn type_key(&self, name: &str) -> Result<(), InputError> {
         let keysym =
             keysym_from_name(name).ok_or_else(|| InputError::UnknownKey(name.to_string()))?;
@@ -174,10 +184,14 @@ impl InputSink for X11Sink {
             }
             InputEvent::Wheel { dx, dy } => self.wheel(*dx, *dy)?,
             InputEvent::Key { code, pressed, .. } => {
-                if *pressed {
+                if let Some(number) = code.strip_prefix("evdev:") {
+                    // 抓取端转发的是 evdev 原始键码：X11 keycode = evdev code + 8，
+                    // 按下/抬起分开注入，保留按住修饰键的行为。
+                    self.fake_evdev_key(number, *pressed)?;
+                } else if *pressed {
                     self.type_key(code)?;
                 }
-                // 按下时已经成对发送了抬起，单独的抬起事件忽略。
+                // 上面这个分支按下时已经成对发送了抬起，单独的抬起事件忽略。
             }
         }
         self.conn
@@ -189,6 +203,25 @@ impl InputSink for X11Sink {
     fn backend(&self) -> &'static str {
         "x11-xtest"
     }
+}
+
+/// 本机主屏尺寸（像素）。跨屏路由需要知道自己的屏幕边界。
+pub fn screen_size() -> Result<(u32, u32), InputError> {
+    let (conn, screen_num) =
+        x11rb::connect(None).map_err(|err| InputError::X11(err.to_string()))?;
+    let screen = &conn.setup().roots[screen_num];
+    Ok((
+        screen.width_in_pixels.into(),
+        screen.height_in_pixels.into(),
+    ))
+}
+
+/// 当前指针位置（根窗口坐标）。拿不到时返回 `None`，路由会退回屏幕中心。
+pub fn cursor_position() -> Option<(i32, i32)> {
+    let (conn, screen_num) = x11rb::connect(None).ok()?;
+    let root = conn.setup().roots[screen_num].root;
+    let reply = conn.query_pointer(root).ok()?.reply().ok()?;
+    Some((reply.root_x.into(), reply.root_y.into()))
 }
 
 fn button_code(button: MouseButton) -> u8 {

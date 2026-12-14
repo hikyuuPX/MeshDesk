@@ -116,6 +116,14 @@ pub async fn pair_with(state: &AppState, peer_id: &str, code: &str) -> Result<St
     }
 }
 
+/// 确保当前活动会话就是对端 `peer_id`：已经在用就什么都不做，否则重连。
+pub async fn ensure(state: &AppState, peer_id: &str) -> Result<()> {
+    if state.sessions().active_peer().as_deref() == Some(peer_id) {
+        return Ok(());
+    }
+    connect(state, peer_id).await.map(|_| ())
+}
+
 /// 建立出站链路并登记为活动会话。
 pub async fn connect(state: &AppState, peer_id: &str) -> Result<String> {
     let peer = state

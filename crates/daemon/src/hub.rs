@@ -1,0 +1,683 @@
+//! hub 侧跨屏路由：把本机抓到的输入按虚拟布局送到本机或对端。
+//!
+//! 布局是 `config.layout` 里的像素矩形，每个矩形属于一台设备（`device_id`）。
+//! 本机那块屏用本机 id 标记；缺省时自动补一块 `(0,0,本机分辨率)` 的屏。
+//!
+//! 指针移动是相对的，所以路由自己维护一个虚拟绝对坐标：
+//! 事件先加到坐标上，再看新坐标落在哪块屏——
+//! 本机屏就把指针 warp 过去（XTEST 绝对移动），对端屏就把相对增量发过去。
+//! 这样两端的指针位置始终一致，跨回来不会跳。
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use anyhow::{Result, anyhow};
+use meshdesk_core::config::ScreenRect;
+use meshdesk_core::protocol::InputEvent;
+use tracing::{debug, info, warn};
+
+use crate::session;
+use crate::state::AppState;
+
+/// 布局里的一块屏。
+#[derive(Debug, Clone, PartialEq)]
+pub struct Screen {
+    pub id: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Screen {
+    pub fn from_config(rect: &ScreenRect) -> Self {
+        Self {
+            id: rect.device_id.clone(),
+            x: f64::from(rect.x),
+            y: f64::from(rect.y),
+            width: f64::from(rect.width),
+            height: f64::from(rect.height),
+        }
+    }
+
+    /// 半开区间 `[x, x+width)`，保证共享边界只属于右侧/下侧那块屏。
+    pub fn contains(&self, point: (f64, f64)) -> bool {
+        let (x, y) = point;
+        x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
+    }
+
+    /// 把点夹到这块屏内部（右下边界取 `-1`，避免落在相邻屏上）。
+    pub fn clamp(&self, point: (f64, f64)) -> (f64, f64) {
+        (
+            point.0.clamp(self.x, self.x + self.width - 1.0),
+            point.1.clamp(self.y, self.y + self.height - 1.0),
+        )
+    }
+
+    /// 点到矩形的距离（点在内部时为 0）。
+    pub fn distance_to(&self, point: (f64, f64)) -> f64 {
+        let dx = (self.x - point.0)
+            .max(point.0 - (self.x + self.width - 1.0))
+            .max(0.0);
+        let dy = (self.y - point.1)
+            .max(point.1 - (self.y + self.height - 1.0))
+            .max(0.0);
+        dx.hypot(dy)
+    }
+
+    pub fn center(&self) -> (f64, f64) {
+        (self.x + self.width / 2.0, self.y + self.height / 2.0)
+    }
+}
+
+/// 事件该去哪里。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    Local,
+    Remote(String),
+}
+
+/// 一次指针移动的结果。
+#[derive(Debug, Clone, PartialEq)]
+pub struct PointerStep {
+    pub target: Target,
+    /// 新的虚拟坐标。
+    pub position: (f64, f64),
+    /// 实际位移（被屏幕边界夹过）。
+    pub delta: (f64, f64),
+    /// 这次移动是否换了屏。
+    pub switched: bool,
+}
+
+/// 路由后要执行的动作。
+#[derive(Debug, Clone)]
+pub enum Routed {
+    /// 注回本机。
+    Local(InputEvent),
+    /// 发给对端。`warp` 是刚跨屏时对端指针该落的本地坐标：
+    /// 两端布局坐标不同，只发相对增量会让对端光标从它上次的位置开始走。
+    Remote {
+        peer: String,
+        event: InputEvent,
+        warp: Option<(f64, f64)>,
+    },
+}
+
+/// 虚拟屏路由（纯逻辑，可单测）。
+pub struct Router {
+    screens: Vec<Screen>,
+    self_id: String,
+    position: (f64, f64),
+    active: Option<String>,
+}
+
+impl Router {
+    /// `start` 是本机指针当前坐标；缺省落在本机屏中心。
+    pub fn new(
+        layout: &[ScreenRect],
+        self_id: &str,
+        self_size: Option<(u32, u32)>,
+        start: Option<(f64, f64)>,
+    ) -> Self {
+        let mut screens: Vec<Screen> = layout.iter().map(Screen::from_config).collect();
+        if !screens.iter().any(|screen| screen.id == self_id) {
+            let (width, height) = self_size.unwrap_or((1920, 1080));
+            screens.insert(
+                0,
+                Screen {
+                    id: self_id.to_string(),
+                    x: 0.0,
+                    y: 0.0,
+                    width: f64::from(width),
+                    height: f64::from(height),
+                },
+            );
+        }
+
+        let own = screens
+            .iter()
+            .find(|screen| screen.id == self_id)
+            .expect("上面保证存在本机屏");
+        let position = start.map_or_else(
+            || own.center(),
+            |point| match screens.iter().find(|screen| screen.contains(point)) {
+                Some(screen) => screen.clamp(point),
+                None => own.clamp(point),
+            },
+        );
+        let active = screens
+            .iter()
+            .find(|screen| screen.id != self_id && screen.contains(position))
+            .map(|screen| screen.id.clone());
+
+        Self {
+            screens,
+            self_id: self_id.to_string(),
+            position,
+            active,
+        }
+    }
+
+    pub fn position(&self) -> (f64, f64) {
+        self.position
+    }
+
+    /// 当前所在的非本机设备。
+    pub fn active_peer(&self) -> Option<&str> {
+        self.active.as_deref()
+    }
+
+    pub fn screens(&self) -> &[Screen] {
+        &self.screens
+    }
+
+    fn screen_at(&self, point: (f64, f64)) -> Option<&Screen> {
+        self.screens.iter().find(|screen| screen.contains(point))
+    }
+
+    /// 离目标点最近的屏（按到矩形边界的欧氏距离），全都不含该点时用。
+    fn nearest_screen(&self, point: (f64, f64)) -> Option<Screen> {
+        self.screens
+            .iter()
+            .min_by(|a, b| {
+                let da = a.distance_to(point);
+                let db = b.distance_to(point);
+                da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .cloned()
+    }
+
+    fn own_screen(&self) -> &Screen {
+        self.screens
+            .iter()
+            .find(|screen| screen.id == self.self_id)
+            .expect("构造时已保证本机屏存在")
+    }
+
+    /// 指针移动一步。越界时沿当前屏边界滑动，不会跑到空白区域。
+    pub fn step(&mut self, dx: f64, dy: f64) -> PointerStep {
+        let from = self
+            .screen_at(self.position)
+            .cloned()
+            .unwrap_or_else(|| self.own_screen().clone());
+        let candidate = (self.position.0 + dx, self.position.1 + dy);
+
+        let (position, target) = match self.screen_at(candidate).cloned() {
+            Some(screen) => {
+                let target = if screen.id == self.self_id {
+                    Target::Local
+                } else {
+                    Target::Remote(screen.id.clone())
+                };
+                (candidate, target)
+            }
+            None => {
+                // 出了布局边界（比如一次猛甩越过整块对端屏）：
+                // 落到离目标点最近的屏，再做夹取，避免"卡在自己的屏边上"。
+                let nearest = self.nearest_screen(candidate);
+                let from = nearest.unwrap_or(from);
+                let clamped = from.clamp(candidate);
+                let target = if from.id == self.self_id {
+                    Target::Local
+                } else {
+                    Target::Remote(from.id.clone())
+                };
+                (clamped, target)
+            }
+        };
+
+        let delta = (position.0 - self.position.0, position.1 - self.position.1);
+        let switched = match (&target, &self.active) {
+            (Target::Local, None) => false,
+            (Target::Local, Some(_)) => true,
+            (Target::Remote(id), Some(active)) => id != active,
+            (Target::Remote(_), None) => true,
+        };
+        self.position = position;
+        self.active = match &target {
+            Target::Local => None,
+            Target::Remote(id) => Some(id.clone()),
+        };
+
+        if switched {
+            info!(position = ?position, ?target, "指针跨屏");
+        }
+
+        PointerStep {
+            target,
+            position,
+            delta,
+            switched,
+        }
+    }
+
+    /// 把任意事件送到当前指针所在的屏。
+    pub fn route(&mut self, event: &InputEvent) -> Routed {
+        match event {
+            InputEvent::Pointer { dx, dy, .. } => {
+                let step = self.step(*dx, *dy);
+                match &step.target {
+                    Target::Local => Routed::Local(InputEvent::Pointer {
+                        dx: step.position.0,
+                        dy: step.position.1,
+                        absolute: true,
+                    }),
+                    Target::Remote(peer) => {
+                        let warp = if step.switched {
+                            self.screens
+                                .iter()
+                                .find(|screen| &screen.id == peer)
+                                .map(|screen| {
+                                    (step.position.0 - screen.x, step.position.1 - screen.y)
+                                })
+                        } else {
+                            None
+                        };
+                        Routed::Remote {
+                            peer: peer.clone(),
+                            event: InputEvent::Pointer {
+                                dx: *dx,
+                                dy: *dy,
+                                absolute: false,
+                            },
+                            warp,
+                        }
+                    }
+                }
+            }
+            other => match &self.active {
+                Some(peer) => Routed::Remote {
+                    peer: peer.clone(),
+                    event: other.clone(),
+                    warp: None,
+                },
+                None => Routed::Local(other.clone()),
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect(id: &str, x: i32, y: i32, width: u32, height: u32) -> ScreenRect {
+        ScreenRect {
+            device_id: id.to_string(),
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    /// 本机在左（1920x1080），对端在右。
+    fn layout() -> Vec<ScreenRect> {
+        vec![
+            rect("self", 0, 0, 1920, 1080),
+            rect("peer", 1920, 0, 1920, 1080),
+        ]
+    }
+
+    #[test]
+    fn starts_inside_own_screen() {
+        let router = Router::new(&layout(), "self", None, None);
+        assert_eq!(router.position(), (960.0, 540.0));
+        assert_eq!(router.active_peer(), None);
+    }
+
+    #[test]
+    fn clamps_start_point_into_own_screen() {
+        let router = Router::new(&layout(), "self", None, Some((-40.0, 9999.0)));
+        assert_eq!(router.position(), (0.0, 1079.0));
+    }
+
+    #[test]
+    fn crossing_right_edge_switches_to_peer() {
+        let mut router = Router::new(&layout(), "self", None, Some((1919.0, 500.0)));
+        let step = router.step(5.0, 0.0);
+        assert_eq!(step.target, Target::Remote("peer".into()));
+        assert!(step.switched);
+        assert_eq!(step.position, (1924.0, 500.0));
+        assert_eq!(step.delta, (5.0, 0.0));
+        assert_eq!(router.active_peer(), Some("peer"));
+    }
+
+    #[test]
+    fn coming_back_switches_to_local() {
+        let mut router = Router::new(&layout(), "self", None, Some((1921.0, 500.0)));
+        let step = router.step(-3.0, 0.0);
+        assert_eq!(step.target, Target::Local);
+        assert!(step.switched);
+        assert_eq!(step.position, (1918.0, 500.0));
+        assert_eq!(router.active_peer(), None);
+    }
+
+    #[test]
+    fn outer_edge_slides_along_boundary() {
+        let mut router = Router::new(&layout(), "self", None, Some((10.0, 10.0)));
+        let step = router.step(-50.0, 30.0);
+        assert_eq!(step.target, Target::Local);
+        assert_eq!(step.position, (0.0, 40.0));
+        assert_eq!(step.delta, (-10.0, 30.0));
+    }
+
+    #[test]
+    fn pointer_on_own_screen_is_absolute_warp() {
+        let mut router = Router::new(&layout(), "self", None, Some((100.0, 100.0)));
+        let routed = router.route(&InputEvent::Pointer {
+            dx: 10.0,
+            dy: 0.0,
+            absolute: false,
+        });
+        match routed {
+            Routed::Local(InputEvent::Pointer { dx, dy, absolute }) => {
+                assert!(absolute);
+                assert_eq!((dx, dy), (110.0, 100.0));
+            }
+            other => panic!("意外路由：{other:?}"),
+        }
+    }
+
+    #[test]
+    fn pointer_on_peer_screen_forwards_relative() {
+        let mut router = Router::new(&layout(), "self", None, Some((1925.0, 300.0)));
+        // 先在右屏上移动一下，active 才会是 peer。
+        let _ = router.route(&InputEvent::Pointer {
+            dx: 2.0,
+            dy: 1.0,
+            absolute: false,
+        });
+        let routed = router.route(&InputEvent::Pointer {
+            dx: 3.0,
+            dy: -2.0,
+            absolute: false,
+        });
+        match routed {
+            Routed::Remote { peer, event, .. } => {
+                assert_eq!(peer, "peer");
+                assert!(matches!(
+                    event,
+                    InputEvent::Pointer { dx, dy, absolute } if dx == 3.0 && dy == -2.0 && !absolute
+                ));
+            }
+            other => panic!("意外路由：{other:?}"),
+        }
+    }
+
+    #[test]
+    fn buttons_follow_active_screen() {
+        let mut router = Router::new(&layout(), "self", None, Some((10.0, 10.0)));
+        let clicked = InputEvent::Button {
+            button: meshdesk_core::protocol::MouseButton::Left,
+            pressed: true,
+        };
+        assert!(matches!(router.route(&clicked), Routed::Local(_)));
+
+        // 跨到右屏后按键应发给对端。
+        let _ = router.route(&InputEvent::Pointer {
+            dx: 5000.0,
+            dy: 0.0,
+            absolute: false,
+        });
+        assert!(matches!(router.route(&clicked), Routed::Remote { .. }));
+    }
+
+    #[test]
+    fn switching_to_peer_sends_absolute_warp() {
+        let mut router = Router::new(&layout(), "self", None, Some((1919.0, 500.0)));
+        let routed = router.route(&InputEvent::Pointer {
+            dx: 5.0,
+            dy: 0.0,
+            absolute: false,
+        });
+        match routed {
+            Routed::Remote { warp, event, .. } => {
+                // 1904/1924 落在对端屏内：本地坐标 = 虚拟坐标 - 对端原点。
+                assert_eq!(warp, Some((4.0, 500.0)));
+                assert!(matches!(
+                    event,
+                    InputEvent::Pointer { dx, dy, absolute } if dx == 5.0 && dy == 0.0 && !absolute
+                ));
+            }
+            other => panic!("意外路由：{other:?}"),
+        }
+    }
+
+    #[test]
+    fn moving_within_peer_screen_has_no_warp() {
+        let mut router = Router::new(&layout(), "self", None, Some((2000.0, 500.0)));
+        let routed = router.route(&InputEvent::Pointer {
+            dx: 2.0,
+            dy: 0.0,
+            absolute: false,
+        });
+        match routed {
+            Routed::Remote { warp, .. } => assert_eq!(warp, None),
+            other => panic!("意外路由：{other:?}"),
+        }
+    }
+
+    #[test]
+    fn layout_without_self_screen_gets_one() {
+        let router = Router::new(&[], "self", Some((2560, 1440)), None);
+        assert_eq!(router.screens().len(), 1);
+        assert_eq!(router.screens()[0].width, 2560.0);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 抓取运行时：把 evdev 抓到的事件接到路由上。
+// ---------------------------------------------------------------------------
+
+/// 抓取器类型；非 Linux 平台没有这个能力，先用占位类型占住字段。
+#[cfg(target_os = "linux")]
+pub type Capturer = meshdesk_input::Capture;
+#[cfg(not(target_os = "linux"))]
+pub struct Capturer;
+
+/// 一台被抓取的设备（写给 `/api/v1/status`）。
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct DeviceView {
+    pub path: String,
+    pub name: String,
+    pub kind: String,
+}
+
+/// 抓取 + 路由的运行状态，挂在 `AppState` 上。
+pub struct Hub {
+    router: Arc<Mutex<Router>>,
+    capture: Mutex<Option<Capturer>>,
+    devices: Mutex<Vec<DeviceView>>,
+    last_error: Mutex<Option<String>>,
+    /// 最近一次连接失败的对端与时间：避免事件流里每秒重连几十次。
+    peer_failure: Mutex<Option<(String, Instant)>>,
+    running: AtomicBool,
+}
+
+impl Hub {
+    /// 进程启动时创建；路由先用空布局占位，真正开始抓取时再替换。
+    pub fn new(self_id: &str) -> Self {
+        Self {
+            router: Arc::new(Mutex::new(Router::new(&[], self_id, None, None))),
+            capture: Mutex::new(None),
+            devices: Mutex::new(Vec::new()),
+            last_error: Mutex::new(None),
+            peer_failure: Mutex::new(None),
+            running: AtomicBool::new(false),
+        }
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.running.load(Ordering::Relaxed)
+    }
+
+    /// 写进 `/api/v1/status` 的抓取状态。
+    pub fn status_json(&self) -> serde_json::Value {
+        let router = lock(&self.router);
+        serde_json::json!({
+            "running": self.is_running(),
+            "devices": *lock(&self.devices),
+            "position": [router.position().0, router.position().1],
+            "active_peer": router.active_peer(),
+            "error": *lock(&self.last_error),
+        })
+    }
+
+    fn set_error(&self, error: Option<String>) {
+        *lock(&self.last_error) = error;
+    }
+}
+
+/// 连接失败后的退避时间。
+const RETRY_BACKOFF: Duration = Duration::from_secs(2);
+
+impl AppState {
+    /// 对端刚失败过就跳过，避免每个输入事件都触发一次 TCP 连接。
+    fn can_retry_peer(&self, peer: &str) -> bool {
+        match &*lock(&self.hub().peer_failure) {
+            Some((failed, at)) => failed != peer || at.elapsed() >= RETRY_BACKOFF,
+            None => true,
+        }
+    }
+
+    fn note_peer_failure(&self, peer: &str) {
+        *lock(&self.hub().peer_failure) = Some((peer.to_string(), Instant::now()));
+    }
+
+    /// 开始抓取本机指针并按布局路由。重复调用返回错误，不会抓两次。
+    pub async fn start_capture(&self) -> Result<()> {
+        if self.hub().is_running() {
+            return Err(anyhow!("抓取已经在运行"));
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            return Err(anyhow!("输入抓取目前只支持 Linux（evdev）"));
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let (size, start) = local_pointer_context();
+            let router = Router::new(&self.config().layout, &self.identity().id, size, start);
+            debug!(
+                screens = router.screens().len(),
+                position = ?router.position(),
+                "初始化跨屏路由"
+            );
+            // 只保留本机屏时明确提示：没有对端屏就永远不会跨屏。
+            if router.screens().len() < 2 {
+                warn!("config.layout 只有本机屏，指针不会跨屏；先配置对端屏的位置");
+            }
+            *lock(&self.hub().router) = router;
+
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<InputEvent>();
+            let capture = match meshdesk_input::Capture::start(move |event| {
+                let _ = tx.send(event);
+            }) {
+                Ok(capture) => capture,
+                Err(err) => {
+                    self.hub().set_error(Some(err.to_string()));
+                    return Err(anyhow!("{err}"));
+                }
+            };
+
+            let devices: Vec<DeviceView> = capture
+                .devices()
+                .iter()
+                .map(|device| DeviceView {
+                    path: device.path_str(),
+                    name: device.name.clone(),
+                    kind: device.kind.as_str().to_string(),
+                })
+                .collect();
+            let skipped = capture.errors().to_vec();
+            *lock(&self.hub().devices) = devices;
+            self.hub().set_error(if skipped.is_empty() {
+                None
+            } else {
+                Some(skipped.join("；"))
+            });
+            *lock(&self.hub().capture) = Some(capture);
+            self.hub().running.store(true, Ordering::Relaxed);
+            info!("输入抓取已启动，指针将由 MeshDesk 接管");
+
+            let state = self.clone();
+            tokio::spawn(async move {
+                while let Some(event) = rx.recv().await {
+                    dispatch(&state, event).await;
+                }
+                debug!("抓取事件流结束");
+            });
+            Ok(())
+        }
+    }
+
+    /// 停止抓取（会 ungrab 物理设备，指针交还系统）。
+    pub fn stop_capture(&self) -> Result<()> {
+        if !self.hub().is_running() {
+            return Err(anyhow!("抓取没有在运行"));
+        }
+        if let Some(capture) = lock(&self.hub().capture).take() {
+            capture.stop();
+        }
+        self.hub().running.store(false, Ordering::Relaxed);
+        *lock(&self.hub().devices) = Vec::new();
+        info!("输入抓取已停止");
+        Ok(())
+    }
+}
+
+/// 一条事件：先问路由，再送去本机或对端。
+async fn dispatch(state: &AppState, event: InputEvent) {
+    let routed = {
+        let mut router = lock(&state.hub().router);
+        router.route(&event)
+    };
+    match routed {
+        Routed::Local(event) => {
+            if let Err(err) = state.apply_input(&event) {
+                warn!(error = %err, "注回本机失败");
+            }
+        }
+        Routed::Remote { peer, event, warp } => {
+            if !state.can_retry_peer(&peer) {
+                return;
+            }
+            if let Err(err) = session::ensure(state, &peer).await {
+                state.note_peer_failure(&peer);
+                warn!(%peer, error = %err, "切换对端失败，2 秒内不再重试");
+                return;
+            }
+            if let Some((x, y)) = warp {
+                let _ = state.sessions().send(InputEvent::Pointer {
+                    dx: x,
+                    dy: y,
+                    absolute: true,
+                });
+            }
+            if let Err(err) = state.sessions().send(event) {
+                state.note_peer_failure(&peer);
+                warn!(%peer, error = %err, "转发输入失败");
+            }
+        }
+    }
+}
+
+/// 本机屏尺寸与当前指针坐标；拿不到就交给路由用默认值。
+#[cfg(all(unix, not(target_os = "macos")))]
+fn local_pointer_context() -> (Option<(u32, u32)>, Option<(f64, f64)>) {
+    let size = meshdesk_input::screen_size().ok();
+    let start = meshdesk_input::cursor_position().map(|(x, y)| (f64::from(x), f64::from(y)));
+    (size, start)
+}
+
+#[cfg(not(all(unix, not(target_os = "macos"))))]
+fn local_pointer_context() -> (Option<(u32, u32)>, Option<(f64, f64)>) {
+    (None, None)
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}

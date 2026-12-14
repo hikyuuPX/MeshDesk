@@ -2,6 +2,7 @@
 
 mod client;
 mod discovery;
+mod hub;
 mod ipc;
 mod link;
 mod link_server;
@@ -70,6 +71,21 @@ enum Command {
         /// 例如 {"type":"input.pointer","dx":10,"dy":0}
         event: String,
     },
+    /// 开/关物理指针抓取与跨屏路由（Linux）
+    Capture {
+        #[command(subcommand)]
+        action: CaptureCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum CaptureCommand {
+    /// 接管本机指针（抓取期间只有 MeshDesk 能看到鼠标）
+    Start,
+    /// 交还本机指针
+    Stop,
+    /// 打印抓取状态：设备、虚拟坐标、当前所在屏
+    Status,
 }
 
 #[derive(Debug, Subcommand)]
@@ -116,7 +132,62 @@ async fn main() -> Result<()> {
         Command::Connect { peer } => connect(peer),
         Command::Disconnect => disconnect(),
         Command::Forward { event } => forward(event),
+        Command::Capture { action } => capture(action),
     }
+}
+
+fn capture(action: CaptureCommand) -> Result<()> {
+    let client = client::Client::connect()?;
+    match action {
+        CaptureCommand::Start | CaptureCommand::Stop => {
+            let enabled = matches!(action, CaptureCommand::Start);
+            let payload = serde_json::json!({ "enabled": enabled }).to_string();
+            let (status, body) = client.post_json("/api/v1/capture", &payload)?;
+            expect_success(status, &body)?;
+            print_capture(&body)
+        }
+        CaptureCommand::Status => {
+            let (status, body) = client.get("/api/v1/status")?;
+            expect_success(status, &body)?;
+            let value: serde_json::Value =
+                serde_json::from_str(&body).context("响应不是合法 JSON")?;
+            let capture = value.get("capture").cloned().unwrap_or_default();
+            print_capture(&capture.to_string())
+        }
+    }
+}
+
+fn print_capture(body: &str) -> Result<()> {
+    let value: serde_json::Value = serde_json::from_str(body).context("响应不是合法 JSON")?;
+    let running = value["running"].as_bool().unwrap_or(false);
+    println!("抓取：{}", if running { "运行中" } else { "已停止" });
+    if let Some(devices) = value["devices"].as_array() {
+        for device in devices {
+            println!(
+                "  {} ({}) {}",
+                device["name"].as_str().unwrap_or("-"),
+                device["kind"].as_str().unwrap_or("-"),
+                device["path"].as_str().unwrap_or("-")
+            );
+        }
+    }
+    if let Some(position) = value["position"].as_array() {
+        if position.len() == 2 {
+            println!(
+                "虚拟坐标：({}, {})",
+                position[0].as_f64().unwrap_or_default(),
+                position[1].as_f64().unwrap_or_default()
+            );
+        }
+    }
+    match value["active_peer"].as_str() {
+        Some(peer) => println!("当前在屏：对端 {peer}"),
+        None => println!("当前在屏：本机"),
+    }
+    if let Some(error) = value["error"].as_str() {
+        println!("注意：{error}");
+    }
+    Ok(())
 }
 
 fn clip(action: ClipCommand) -> Result<()> {

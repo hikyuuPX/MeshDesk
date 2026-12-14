@@ -7,6 +7,7 @@ use meshdesk_core::config::Config;
 use meshdesk_core::protocol::{DeviceIdentity, InputEvent};
 use meshdesk_input::{Clipboard, InputError, InputSink};
 
+use crate::hub::Hub;
 use crate::pairing::Pairing;
 use crate::peers::PeerStore;
 use crate::session::Sessions;
@@ -28,6 +29,7 @@ struct Inner {
     peers: PeerStore,
     pairing: Pairing,
     sessions: Sessions,
+    hub: Hub,
 }
 
 impl AppState {
@@ -82,6 +84,7 @@ impl AppState {
         peers: PeerStore,
     ) -> Self {
         let input_backend = input.backend();
+        let hub = Hub::new(&identity.id);
         Self {
             inner: Arc::new(Inner {
                 config,
@@ -94,6 +97,7 @@ impl AppState {
                 peers,
                 pairing: Pairing::new(),
                 sessions: Sessions::default(),
+                hub,
             }),
         }
     }
@@ -104,6 +108,10 @@ impl AppState {
 
     pub fn pairing(&self) -> &Pairing {
         &self.inner.pairing
+    }
+
+    pub fn hub(&self) -> &Hub {
+        &self.inner.hub
     }
 
     pub fn sessions(&self) -> &Sessions {

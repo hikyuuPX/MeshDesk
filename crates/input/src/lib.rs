@@ -7,8 +7,15 @@ use meshdesk_core::protocol::InputEvent;
 
 #[cfg(all(unix, not(target_os = "macos"), feature = "x11"))]
 pub mod clipboard;
+/// Linux evdev 物理设备抓取；其它平台没有这个模块。
+#[cfg(target_os = "linux")]
+pub mod evdev;
+#[cfg(target_os = "linux")]
+pub use evdev::{Capture, DeviceKind, DeviceSummary};
 #[cfg(all(unix, not(target_os = "macos"), feature = "x11"))]
 pub mod x11;
+#[cfg(all(unix, not(target_os = "macos"), feature = "x11"))]
+pub use x11::{cursor_position, screen_size};
 
 /// 后端统一错误。daemon 会把它翻译成 HTTP 503。
 #[derive(Debug, thiserror::Error)]
@@ -21,6 +28,8 @@ pub enum InputError {
     UnknownKey(String),
     #[error("剪贴板不可用：{0}")]
     Clipboard(String),
+    #[error("输入抓取失败：{0}")]
+    Capture(String),
 }
 
 /// 把协议里的输入事件落到本机。

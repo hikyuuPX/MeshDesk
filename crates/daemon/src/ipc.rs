@@ -27,6 +27,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/pairing", get(pairing_status).post(pairing_issue))
         .route("/api/v1/sessions", post(session_start).delete(session_stop))
         .route("/api/v1/forward", post(forward))
+        .route("/api/v1/capture", post(capture))
         .route("/api/v1/config", get(get_config))
         .route("/api/v1/events", get(events))
         .route("/api/v1/inject", post(inject))
@@ -53,6 +54,7 @@ async fn status(headers: HeaderMap, State(st): State<AppState>) -> Result<Json<V
         "paired_peers": st.peers().paired_len(),
         "active_session": st.sessions().active_peer(),
         "input_backend": st.input_backend(),
+        "capture": st.hub().status_json(),
     })))
 }
 
@@ -179,6 +181,28 @@ async fn inject(
     auth(&headers, &st)?;
     st.apply_input(&event).map_err(ApiError::Backend)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// 开/关物理指针抓取。
+async fn capture(
+    headers: HeaderMap,
+    State(st): State<AppState>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, ApiError> {
+    auth(&headers, &st)?;
+    let enabled = body
+        .get("enabled")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| ApiError::BadRequest("缺少布尔字段 enabled".to_string()))?;
+    if enabled {
+        st.start_capture()
+            .await
+            .map_err(|err| ApiError::Internal(err.to_string()))?;
+    } else {
+        st.stop_capture()
+            .map_err(|err| ApiError::Internal(err.to_string()))?;
+    }
+    Ok(Json(st.hub().status_json()))
 }
 
 async fn clipboard_get(

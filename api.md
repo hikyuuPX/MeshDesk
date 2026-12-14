@@ -44,11 +44,23 @@ Flutter UI / CLI 与 `meshd` 之间的契约。M0 用回环 TCP，M1 换成 Unix
   "peers_discovered": 2,
   "paired_peers": 1,
   "active_session": "c3d4…",
-  "input_backend": "x11-xtest"
+  "input_backend": "x11-xtest",
+  "capture": {
+    "running": true,
+    "devices": [
+      { "path": "/dev/input/event6", "name": "Razer DeathAdder V3 Pro", "kind": "pointer" }
+    ],
+    "position": [551.0, 569.0],
+    "active_peer": null,
+    "error": null
+  }
 }
 ```
 
 `active_session` 为当前出站链路的对端 id，没有会话时为 `null`。
+`capture` 是 M2.5 的指针抓取状态：`running` 表示物理设备被本进程独占；
+`position` 是跨屏路由维护的虚拟坐标；`active_peer` 非空表示指针正停在对端屏上；
+`error` 会给出被跳过的设备原因（权限不足等）。
 ```
 
 ### `GET /api/v1/devices`
@@ -103,6 +115,18 @@ Flutter UI / CLI 与 `meshd` 之间的契约。M0 用回环 TCP，M1 换成 Unix
 ```json
 { "type": "input.key", "code": "a", "pressed": true }
 ```
+
+### `POST /api/v1/capture`（hub 侧，Linux）
+
+开/关物理指针抓取与跨屏路由。请求体 `{"enabled": true}` 或 `{"enabled": false}`，
+返回与 `status.capture` 相同的对象。
+
+- `enabled: true` 时进程用 `EVIOCGRAB` 独占所有指针设备；**其它程序看不到鼠标事件**，
+  因此必须保证路由能把它注回本机（X11 会话下是 XTEST）。
+- 需要 `/dev/input` 读权限：`sudo usermod -aG input $USER` 后重新登录。
+- 已在运行时再次 `true` 返回 `500`；没在运行时 `false` 也返回 `500`（错误里写明原因）。
+- 守护进程退出或 `capture stop` 会自动 `ungrab`，指针交还系统。
+- 只听 `config.layout`：布局里只有本机屏时不会跨屏。
 
 ### `POST /api/v1/inject`
 

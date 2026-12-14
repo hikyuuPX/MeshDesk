@@ -81,6 +81,49 @@ meshd disconnect             # 收工
 
 对端表在 `~/.config/meshdesk/peers.json`（0600），只保存已配对设备与密钥。
 
+## 指针跨屏（M2.5）
+
+hub 机可以把物理鼠标"抓"走，按虚拟布局在屏幕边界自动切换本机/对端。
+
+```bash
+# 一次性：本机用户加入 input 组（读 /dev/input 需要），之后重新登录
+sudo usermod -aG input "$USER"
+```
+
+配置两块屏的相对位置（像素坐标，与真实显示器排列一致；对端那块写对端 id）：
+
+```toml
+# ~/.config/meshdesk/config.toml
+[[layout]]
+device_id = "<本机 id>"      # meshd config 里能查到
+x = 0
+y = 0
+width = 1920
+height = 1080
+
+[[layout]]
+device_id = "<对端 id>"
+x = 1920                     # 放在本机右侧
+y = 0
+width = 1920
+height = 1080
+```
+
+```bash
+meshd capture start     # 接管指针；此时只有 MeshDesk 能看到鼠标事件
+meshd capture status    # 抓到了哪些设备、虚拟坐标、当前在哪块屏
+meshd capture stop      # 交还系统（守护进程退出时也会自动交还）
+```
+
+行为说明：
+
+- 指针移到两块屏的交界自动切换：本机屏用 XTEST 绝对定位，对端屏转发相对增量，
+  跨屏那一刻先发一次绝对坐标，保证两边光标位置一致。
+- 布局里没有的对端屏永远不会被切到；只有本机屏时 `capture start` 会在日志里警告。
+- 对端链路失败会退避 2 秒再试，不会因为鼠标移动把日志刷爆。
+- 键盘抓取还没做（M3）：目前只有指针跨屏，对端要打字仍得靠 `forward` 或切 KVM。
+- 抓取期间 Wayland 原生应用收不到事件（XTEST 限制），跨屏本身仍可用。
+
 ## 平台
 
 | 平台 | M0 | 目标 |
