@@ -42,7 +42,8 @@ Flutter UI / CLI 与 `meshd` 之间的契约。M0 用回环 TCP，M1 换成 Unix
   "device": { "id": "a1b2…", "name": "pc-a", "platform": "linux", "role": "hub" },
   "listen": "127.0.0.1:47800",
   "paired_peers": 1,
-  "active_sessions": 0
+  "active_sessions": 0,
+  "input_backend": "x11-xtest"
 }
 ```
 
@@ -70,6 +71,28 @@ Flutter UI / CLI 与 `meshd` 之间的契约。M0 用回环 TCP，M1 换成 Unix
 ### `POST /api/v1/pair`
 
 请求：`{ "code": "123456" }`。M0 返回 501。
+
+### `POST /api/v1/inject`
+
+请求体是一条数据面输入事件（形状见文末）。M1 用它做本机自测，M2 起数据面直接复用同一实现。
+
+```json
+{ "type": "input.pointer", "dx": 24, "dy": -8 }
+```
+
+成功 `204`；事件体非法 `422`；没有可用后端 `503`（`backend_error`）。
+
+### `GET /api/v1/clipboard` / `PUT /api/v1/clipboard`
+
+M1 只同步文本。
+
+```json
+// GET：剪贴板为空时 text 为 null
+{ "text": "hello" }
+
+// PUT：成功返回 204
+{ "text": "hello" }
+```
 
 ### `GET /api/v1/config` / `PUT /api/v1/config`
 
@@ -103,8 +126,11 @@ M0：连接后发 `hello`，此后每 10s 发一次心跳 `{"schema":1,"type":"p
 { "schema": 1, "type": "input.pointer", "dx": 12, "dy": -3 }
 { "schema": 1, "type": "input.button", "button": "left", "pressed": true }
 { "schema": 1, "type": "input.wheel", "dx": 0, "dy": 120 }
-{ "schema": 1, "type": "input.key", "code": "KeyA", "pressed": true, "modifiers": ["ctrl"] }
+{ "schema": 1, "type": "input.key", "code": "Return", "pressed": true, "modifiers": ["ctrl"] }
 { "schema": 1, "type": "clipboard.text", "text": "…" }
 ```
 
-坐标语义：`input.pointer` 为相对位移；带 `"absolute": true` 时 `dx/dy` 为归一化绝对坐标。
+坐标语义：`input.pointer` 为相对位移；带 `"absolute": true` 时 `dx/dy` 为绝对像素坐标。
+
+键名语义：M1 的 `code` 是 X11 keysym 名（`a`、`Return`、`F5`、`Left`）；跨平台后（M3）换成与布局无关的物理键位码，
+届时 `code` 的取值会集中到 `meshdesk-core` 里的一张表。

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/daemon"]
+members = ["crates/core", "crates/daemon", "crates/input"]
 
 [workspace.package]
 version = "0.1.0"
@@ -21,6 +21,8 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 clap = { version = "4", features = ["derive"] }
 directories = "6"
 rand = "0.8"
+x11rb = { version = "0.13", features = ["xtest"] }
+arboard = { version = "3", default-features = false }
 
 [profile.release]
 lto = "thin"

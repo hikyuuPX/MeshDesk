@@ -1,15 +1,17 @@
 //! `meshd`：MeshDesk 守护进程入口。
 
+mod client;
 mod ipc;
 mod state;
 mod util;
 
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use meshdesk_core::config::Config;
 use meshdesk_core::protocol::{DeviceIdentity, Platform};
+use meshdesk_input::{Clipboard, InputSink};
 use tracing_subscriber::EnvFilter;
 
 use crate::state::AppState;
@@ -29,6 +31,24 @@ enum Command {
     Token,
     /// 打印生效配置
     Config,
+    /// 注入一条输入事件（JSON，形状见 api.md 的 input.* 类型）
+    Inject {
+        /// 例如 {"type":"input.pointer","dx":10,"dy":0}
+        event: String,
+    },
+    /// 读取或写入本机剪贴板
+    Clip {
+        #[command(subcommand)]
+        action: Option<ClipCommand>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ClipCommand {
+    /// 打印当前剪贴板文本
+    Get,
+    /// 用给定文本覆盖剪贴板
+    Set { text: String },
 }
 
 #[tokio::main]
@@ -55,6 +75,44 @@ async fn main() -> Result<()> {
             print!("{}", config.to_toml()?);
             Ok(())
         }
+        Command::Inject { event } => {
+            let client = client::Client::connect()?;
+            let (status, body) = client.post_json("/api/v1/inject", &event)?;
+            expect_success(status, &body)
+        }
+        Command::Clip { action } => clip(action.unwrap_or(ClipCommand::Get)),
+    }
+}
+
+fn clip(action: ClipCommand) -> Result<()> {
+    let client = client::Client::connect()?;
+    match action {
+        ClipCommand::Get => {
+            let (status, body) = client.get("/api/v1/clipboard")?;
+            if !(200..300).contains(&status) {
+                bail!("读取剪贴板失败（HTTP {status}）：{body}");
+            }
+            let value: serde_json::Value =
+                serde_json::from_str(&body).context("响应不是合法 JSON")?;
+            match value.get("text").and_then(|text| text.as_str()) {
+                Some(text) => println!("{text}"),
+                None => eprintln!("剪贴板为空"),
+            }
+            Ok(())
+        }
+        ClipCommand::Set { text } => {
+            let payload = serde_json::json!({ "text": text }).to_string();
+            let (status, body) = client.put_json("/api/v1/clipboard", &payload)?;
+            expect_success(status, &body)
+        }
+    }
+}
+
+fn expect_success(status: u16, body: &str) -> Result<()> {
+    if (200..300).contains(&status) {
+        Ok(())
+    } else {
+        bail!("请求失败（HTTP {status}）：{body}")
     }
 }
 
@@ -78,7 +136,15 @@ async fn serve() -> Result<()> {
         role: config.role,
     };
 
-    let state = AppState::new(config, identity, token);
+    let state = match build_backends() {
+        Some((input, clipboard)) => {
+            AppState::with_backends(config, identity, token, input, clipboard)
+        }
+        None => {
+            tracing::warn!("没有可用的图形后端：输入只记录不注入，剪贴板使用进程内实现");
+            AppState::new(config, identity, token)
+        }
+    };
     let listener = tokio::net::TcpListener::bind(&listen)
         .await
         .with_context(|| format!("无法监听 {listen}"))?;
@@ -86,6 +152,7 @@ async fn serve() -> Result<()> {
     tracing::info!(
         %listen,
         device = %state.identity().name,
+        backend = state.input_backend(),
         version = meshdesk_core::VERSION,
         "meshd 已启动"
     );
@@ -95,6 +162,35 @@ async fn serve() -> Result<()> {
         .await
         .context("HTTP 服务异常退出")?;
     Ok(())
+}
+
+/// 选择输入与剪贴板后端；图形会话不可用时返回 `None`，由调用方降级。
+fn build_backends() -> Option<(Box<dyn InputSink>, Box<dyn Clipboard>)> {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if std::env::var_os("DISPLAY").is_some() {
+            match meshdesk_input::x11::X11Sink::connect() {
+                Ok(sink) => match meshdesk_input::clipboard::ArboardClipboard::connect() {
+                    Ok(clipboard) => {
+                        warn_if_wayland();
+                        return Some((Box::new(sink), Box::new(clipboard)));
+                    }
+                    Err(err) => tracing::warn!(%err, "剪贴板后端不可用，降级为占位实现"),
+                },
+                Err(err) => tracing::warn!(%err, "X11 输入后端不可用，降级为占位实现"),
+            }
+        }
+    }
+    None
+}
+
+/// Wayland 会话下 XTEST 只作用于 XWayland 客户端，提前把限制说清楚。
+fn warn_if_wayland() {
+    if std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland") {
+        tracing::warn!(
+            "当前是 Wayland 会话：X11 后端只影响 XWayland 应用，原生 Wayland 窗口收不到注入事件"
+        );
+    }
 }
 
 fn prepare_dir() -> Result<std::path::PathBuf> {

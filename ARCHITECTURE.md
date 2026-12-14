@@ -27,9 +27,12 @@
 | crate | 职责 | 依赖原则 |
 | --- | --- | --- |
 | `meshdesk-core` | 协议类型、配置模型、布局计算、发现抽象 | 纯 Rust，无 tokio、无平台 API |
-| `meshdesk-daemon` | 本地 IPC、状态机、平台后端装配、传输 | 允许 tokio/axum/platform |
+| `meshdesk-input` | 输入注入与剪贴板后端（`InputSink` / `Clipboard` trait） | 只依赖 core；平台 API 收敛在此 |
+| `meshdesk-daemon` | 本地 IPC、状态机、后端装配、传输 | 允许 tokio/axum/platform |
 
-平台相关实现后置到 `platform/linux`、`platform/windows` 子模块，M0 只留 trait 与空实现。
+平台相关实现放在 `meshdesk-input` 里（`x11.rs`、将来的 `windows.rs`、`wayland.rs`），
+daemon 只做运行时探测与降级：`DISPLAY` 存在就装配 X11 后端，否则退回 `NullInputSink` / `MemoryClipboard`，
+并通过 `/api/v1/status` 的 `input_backend` 暴露实际选择，方便排查。
 
 ## 控制面 / 数据面
 
@@ -62,14 +65,16 @@
 | 虚拟显示 | Xvfb / DRM lease | IddCx 驱动 | 不适用 | — |
 | 托盘 | libayatana-appindicator | 原生 | 同 X11 | — |
 
-M0 只落地「守护进程能在 Ubuntu 26.04 上编译运行 + 返回健康状态」。
+M1 已落地 Linux X11 的输入注入（XTEST）与文本剪贴板（`arboard`）。
+限制：Wayland 会话下只对 XWayland 客户端生效；`input.key` 目前用 X11 keysym 名，
+M3 换成与布局无关的物理键位码。
 
 ## 路线图映射
 
 | 里程碑 | 内容 | 本仓库落点 |
 | --- | --- | --- |
 | M0 | 文档、协议、骨架、CI | 当前 |
-| M1 | Linux↔Linux X11 输入 + 剪贴板 | `daemon/platform/linux` |
+| M1 | Linux↔Linux X11 输入 + 剪贴板 | `crates/input`（本机侧）；跨机传输待 M2 |
 | M2 | Windows 输入注入 | `daemon/platform/windows` |
 | M3 | 1080p60 串流 | `daemon/media` + QUIC |
 | M4 | 4K120、虚拟显示驱动 | `driver/iddcx` |

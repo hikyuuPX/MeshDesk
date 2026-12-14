@@ -10,7 +10,8 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use meshdesk_core::protocol::{DaemonEvent, EVENT_SCHEMA};
+use meshdesk_core::protocol::{DaemonEvent, EVENT_SCHEMA, InputEvent};
+use meshdesk_input::InputError;
 use serde_json::{Value, json};
 use tokio::time::{self, Duration};
 
@@ -25,6 +26,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/pair", post(pair))
         .route("/api/v1/config", get(get_config))
         .route("/api/v1/events", get(events))
+        .route("/api/v1/inject", post(inject))
+        .route("/api/v1/clipboard", get(clipboard_get).put(clipboard_set))
         .with_state(state)
 }
 
@@ -45,6 +48,7 @@ async fn status(headers: HeaderMap, State(st): State<AppState>) -> Result<Json<V
         "listen": config.listen,
         "paired_peers": config.peers.len(),
         "active_sessions": 0,
+        "input_backend": st.input_backend(),
     })))
 }
 
@@ -57,6 +61,41 @@ async fn devices(headers: HeaderMap, State(st): State<AppState>) -> Result<Json<
 async fn pair(headers: HeaderMap, State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
     auth(&headers, &st)?;
     Err(ApiError::NotImplemented)
+}
+
+/// 把一条输入事件注入本机。M1 用于自测，M2 起由数据面调用同一实现。
+async fn inject(
+    headers: HeaderMap,
+    State(st): State<AppState>,
+    Json(event): Json<InputEvent>,
+) -> Result<StatusCode, ApiError> {
+    auth(&headers, &st)?;
+    st.apply_input(&event).map_err(ApiError::Backend)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn clipboard_get(
+    headers: HeaderMap,
+    State(st): State<AppState>,
+) -> Result<Json<Value>, ApiError> {
+    auth(&headers, &st)?;
+    let text = st.clipboard_get().map_err(ApiError::Backend)?;
+    Ok(Json(json!({ "text": text })))
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct ClipboardWrite {
+    text: String,
+}
+
+async fn clipboard_set(
+    headers: HeaderMap,
+    State(st): State<AppState>,
+    Json(body): Json<ClipboardWrite>,
+) -> Result<StatusCode, ApiError> {
+    auth(&headers, &st)?;
+    st.clipboard_set(&body.text).map_err(ApiError::Backend)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn get_config(
@@ -138,6 +177,7 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 enum ApiError {
     Unauthorized,
     NotImplemented,
+    Backend(InputError),
 }
 
 impl IntoResponse for ApiError {
@@ -146,12 +186,17 @@ impl IntoResponse for ApiError {
             Self::Unauthorized => (
                 StatusCode::UNAUTHORIZED,
                 "unauthorized",
-                "缺少或错误的 Bearer token",
+                "缺少或错误的 Bearer token".to_string(),
             ),
             Self::NotImplemented => (
                 StatusCode::NOT_IMPLEMENTED,
                 "not_implemented",
-                "M0 尚未实现该能力",
+                "该能力尚未实现".to_string(),
+            ),
+            Self::Backend(err) => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "backend_error",
+                format!("输入/剪贴板后端不可用：{err}"),
             ),
         };
         (

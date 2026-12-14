@@ -1,0 +1,19 @@
+[package]
+name = "meshdesk-input"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "MeshDesk 输入注入与剪贴板后端（X11 / 占位）"
+
+[features]
+default = ["x11"]
+# X11 后端：XTEST 注入 + X11 剪贴板。仅 Linux 有效。
+x11 = ["dep:x11rb", "dep:arboard"]
+
+[dependencies]
+meshdesk-core = { path = "../core" }
+thiserror.workspace = true
+tracing.workspace = true
+x11rb = { workspace = true, optional = true }
+arboard = { workspace = true, optional = true }
