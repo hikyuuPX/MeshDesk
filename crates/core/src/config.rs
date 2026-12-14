@@ -1,0 +1,130 @@
+//! 守护进程配置：`~/.config/meshdesk/config.toml`。
+
+use serde::{Deserialize, Serialize};
+
+use crate::protocol::Role;
+
+/// 配置根。缺省字段回落到 [`Config::default`]。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    /// 本机稳定标识，首次启动写入配置文件。
+    pub id: String,
+    pub device_name: String,
+    pub role: Role,
+    /// 本地 API 监听地址；M1 起改为 socket 路径。
+    pub listen: String,
+    pub discovery: DiscoveryConfig,
+    /// 虚拟屏布局（像素坐标），决定键鼠跨屏的边界。
+    pub layout: Vec<ScreenRect>,
+    pub peers: Vec<PeerConfig>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DiscoveryConfig {
+    pub enabled: bool,
+    pub service: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScreenRect {
+    pub device_id: String,
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PeerConfig {
+    pub id: String,
+    pub name: String,
+    pub address: String,
+    #[serde(default)]
+    pub auto_connect: bool,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("配置解析失败: {0}")]
+    Parse(#[from] toml::de::Error),
+    #[error("配置序列化失败: {0}")]
+    Serialize(#[from] toml::ser::Error),
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            device_name: hostname(),
+            role: Role::Hub,
+            listen: "127.0.0.1:47800".to_string(),
+            discovery: DiscoveryConfig::default(),
+            layout: Vec::new(),
+            peers: Vec::new(),
+        }
+    }
+}
+
+impl Default for DiscoveryConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            service: "meshdesk".to_string(),
+        }
+    }
+}
+
+impl Config {
+    pub fn from_toml(raw: &str) -> Result<Self, ConfigError> {
+        Ok(toml::from_str(raw)?)
+    }
+
+    pub fn to_toml(&self) -> Result<String, ConfigError> {
+        Ok(toml::to_string_pretty(self)?)
+    }
+}
+
+/// 尽力取主机名；取不到时用固定值，避免依赖额外 crate。
+fn hostname() -> String {
+    if let Ok(name) = std::fs::read_to_string("/proc/sys/kernel/hostname") {
+        let name = name.trim();
+        if !name.is_empty() {
+            return name.to_string();
+        }
+    }
+    std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .unwrap_or_else(|_| "meshdesk".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_fields_fall_back_to_defaults() {
+        let cfg = Config::from_toml("device_name = \"pc-a\"\n").unwrap();
+        assert_eq!(cfg.device_name, "pc-a");
+        assert_eq!(cfg.listen, "127.0.0.1:47800");
+        assert_eq!(cfg.role, Role::Hub);
+        assert!(cfg.discovery.enabled);
+    }
+
+    #[test]
+    fn toml_roundtrip_keeps_layout() {
+        let mut cfg = Config::default();
+        cfg.layout.push(ScreenRect {
+            device_id: "a".into(),
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        });
+        let raw = cfg.to_toml().unwrap();
+        let back = Config::from_toml(&raw).unwrap();
+        assert_eq!(back.layout.len(), 1);
+        assert_eq!(back.layout[0].width, 1920);
+    }
+}

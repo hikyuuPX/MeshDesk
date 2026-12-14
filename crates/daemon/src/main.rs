@@ -1,0 +1,124 @@
+//! `meshd`：MeshDesk 守护进程入口。
+
+mod ipc;
+mod state;
+mod util;
+
+use std::path::Path;
+
+use anyhow::{Context, Result};
+use clap::{Parser, Subcommand};
+use meshdesk_core::config::Config;
+use meshdesk_core::protocol::{DeviceIdentity, Platform};
+use tracing_subscriber::EnvFilter;
+
+use crate::state::AppState;
+
+#[derive(Debug, Parser)]
+#[command(name = "meshd", version, about = "MeshDesk 守护进程")]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// 启动守护进程（默认）
+    Serve,
+    /// 打印本地 API token
+    Token,
+    /// 打印生效配置
+    Config,
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
+        .init();
+
+    match Cli::parse().command.unwrap_or(Command::Serve) {
+        Command::Serve => serve().await,
+        Command::Token => {
+            let dir = prepare_dir()?;
+            println!("{}", util::ensure_token(&dir)?);
+            Ok(())
+        }
+        Command::Config => {
+            let dir = prepare_dir()?;
+            let mut config = load_config(&dir.join("config.toml"))?;
+            if config.id.is_empty() {
+                config.id = "<未初始化，运行 meshd serve 生成>".to_string();
+            }
+            print!("{}", config.to_toml()?);
+            Ok(())
+        }
+    }
+}
+
+async fn serve() -> Result<()> {
+    let dir = prepare_dir()?;
+    let config_path = dir.join("config.toml");
+
+    let mut config = load_config(&config_path)?;
+    if config.id.is_empty() {
+        config.id = util::random_hex(16);
+        save_config(&config_path, &config)?;
+        tracing::info!(path = %config_path.display(), "已生成设备标识");
+    }
+
+    let token = util::ensure_token(&dir)?;
+    let listen = config.listen.clone();
+    let identity = DeviceIdentity {
+        id: config.id.clone(),
+        name: config.device_name.clone(),
+        platform: Platform::current(),
+        role: config.role,
+    };
+
+    let state = AppState::new(config, identity, token);
+    let listener = tokio::net::TcpListener::bind(&listen)
+        .await
+        .with_context(|| format!("无法监听 {listen}"))?;
+
+    tracing::info!(
+        %listen,
+        device = %state.identity().name,
+        version = meshdesk_core::VERSION,
+        "meshd 已启动"
+    );
+
+    axum::serve(listener, ipc::router(state))
+        .with_graceful_shutdown(shutdown_signal())
+        .await
+        .context("HTTP 服务异常退出")?;
+    Ok(())
+}
+
+fn prepare_dir() -> Result<std::path::PathBuf> {
+    let dir = util::state_dir()?;
+    std::fs::create_dir_all(&dir)
+        .with_context(|| format!("无法创建配置目录 {}", dir.display()))?;
+    Ok(dir)
+}
+
+fn load_config(path: &Path) -> Result<Config> {
+    if !path.exists() {
+        return Ok(Config::default());
+    }
+    let raw = std::fs::read_to_string(path)
+        .with_context(|| format!("无法读取 {}", path.display()))?;
+    Config::from_toml(&raw).map_err(Into::into)
+}
+
+fn save_config(path: &Path, config: &Config) -> Result<()> {
+    let raw = config.to_toml()?;
+    util::write_private(path, raw.as_bytes())
+}
+
+async fn shutdown_signal() {
+    let _ = tokio::signal::ctrl_c().await;
+    tracing::info!("收到退出信号，正在关闭");
+}

@@ -1,0 +1,21 @@
+# Rust
+/target/
+**/target/
+
+# Flutter / Dart
+app/build/
+app/.dart_tool/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+app/.packages
+
+# IDE / OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+*.log
+
+# 本地产物
+/dist/
+*.tmp
