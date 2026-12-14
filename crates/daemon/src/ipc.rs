@@ -28,6 +28,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/sessions", post(session_start).delete(session_stop))
         .route("/api/v1/forward", post(forward))
         .route("/api/v1/capture", post(capture))
+        .route("/api/v1/switch", post(switch))
         .route("/api/v1/config", get(get_config))
         .route("/api/v1/events", get(events))
         .route("/api/v1/inject", post(inject))
@@ -202,6 +203,28 @@ async fn capture(
         st.stop_capture()
             .map_err(|err| ApiError::Internal(err.to_string()))?;
     }
+    Ok(Json(st.hub().status_json()))
+}
+
+/// 显式切换输入焦点（Wayland 下代替边缘越界）。
+async fn switch(
+    headers: HeaderMap,
+    State(st): State<AppState>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, ApiError> {
+    auth(&headers, &st)?;
+    let target = body
+        .get("target")
+        .and_then(Value::as_str)
+        .ok_or_else(|| ApiError::BadRequest("缺少字符串字段 target".to_string()))?;
+    let target = if target == "local" {
+        crate::hub::Target::Local
+    } else {
+        crate::hub::Target::Remote(target.to_string())
+    };
+    st.hub()
+        .switch(target)
+        .map_err(|err| ApiError::Internal(err.to_string()))?;
     Ok(Json(st.hub().status_json()))
 }
 

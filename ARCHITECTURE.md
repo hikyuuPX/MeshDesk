@@ -74,6 +74,13 @@ hub 侧的输入循环：`evdev` 独占指针 → 相对位移累加到虚拟坐
 - 跨屏瞬间先给对端发一次绝对坐标（对端本地坐标 = 虚拟坐标 − 对端屏原点），
   否则两端光标位置会差一个偏移；回到本机时同理直接 warp。
 - 对端连接失败按 2 秒退避，避免鼠标事件流把日志和重连打爆。
+- 注入分两个后端：X11 会话用 XTEST（可绝对定位，支持边缘越界）；Wayland 会话用
+  `uinput` 合成相对坐标鼠标（`meshdesk_input::uinput::UinputSink`，设备名
+  `MeshDesk Virtual Mouse`），原生 Wayland 窗口也收得到。选哪个由 `XDG_SESSION_TYPE`
+  决定，`/api/v1/status` 的 `input_backend` 暴露实际选择。
+- Wayland 下没有边缘越界：相对设备拿不到真实光标坐标，判不出"是否推到屏幕边"。
+  改用 `POST /api/v1/switch`（`meshd switch <target>`）显式切换，切换时把虚拟坐标
+  投影到目标屏边界，避免下一次移动立刻弹回。
 - 键盘抓取延后到 M3：修饰键状态、按键重复、两端 XKB 布局差异需要单独设计，
   不能简单照搬指针的做法。
 

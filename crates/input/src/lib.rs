@@ -12,6 +12,11 @@ pub mod clipboard;
 pub mod evdev;
 #[cfg(target_os = "linux")]
 pub use evdev::{Capture, DeviceKind, DeviceSummary};
+/// Linux uinput 合成虚拟鼠标；Wayland 与 X11 通用。
+#[cfg(target_os = "linux")]
+pub mod uinput;
+#[cfg(target_os = "linux")]
+pub use uinput::UinputSink;
 #[cfg(all(unix, not(target_os = "macos"), feature = "x11"))]
 pub mod x11;
 #[cfg(all(unix, not(target_os = "macos"), feature = "x11"))]
@@ -30,6 +35,8 @@ pub enum InputError {
     Clipboard(String),
     #[error("输入抓取失败：{0}")]
     Capture(String),
+    #[error("uinput 不可用：{0}")]
+    Uinput(String),
 }
 
 /// 把协议里的输入事件落到本机。

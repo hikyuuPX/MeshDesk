@@ -168,6 +168,26 @@ impl Router {
         self.active.as_deref()
     }
 
+    /// 显式把输入焦点切到某块屏。
+    ///
+    /// Wayland 下拿不到真实光标坐标，也没法绝对定位，边缘越界不可靠；
+    /// 这里提供确定的切换语义：切换后虚拟坐标投影到目标屏的边界上，
+    /// 之后的增量从那个点继续，不会立刻又跨回去。
+    /// 返回是否真的发生了变化（已在目标屏上返回 false）。
+    pub fn switch_to(&mut self, target: Target) -> bool {
+        let (id, next) = match target {
+            Target::Local => (self.self_id.clone(), None),
+            Target::Remote(id) => (id.clone(), Some(id)),
+        };
+        let Some(screen) = self.screens.iter().find(|screen| screen.id == id).cloned() else {
+            return false;
+        };
+        let changed = self.active != next;
+        self.active = next;
+        self.position = screen.clamp(self.position);
+        changed
+    }
+
     pub fn screens(&self) -> &[Screen] {
         &self.screens
     }
@@ -460,6 +480,36 @@ mod tests {
     }
 
     #[test]
+    fn switch_to_remote_projects_position_onto_that_screen() {
+        let mut router = Router::new(&layout(), "self", None, Some((1919.0, 500.0)));
+        assert!(router.active_peer().is_none());
+        assert!(router.switch_to(Target::Remote("peer".into())));
+        assert_eq!(router.active_peer(), Some("peer"));
+        // 从本机右边缘切过去：投影到对端屏最左侧，而不是留在 1919（那张屏外）。
+        assert_eq!(router.position(), (1920.0, 500.0));
+        // 已经在对端屏上再切一次，没有变化。
+        assert!(!router.switch_to(Target::Remote("peer".into())));
+    }
+
+    #[test]
+    fn switch_back_to_local_never_lands_on_peer_screen() {
+        let mut router = Router::new(&layout(), "self", None, Some((2500.0, 500.0)));
+        assert_eq!(router.active_peer(), Some("peer"));
+        assert!(router.switch_to(Target::Local));
+        assert!(router.active_peer().is_none());
+        assert_eq!(router.position(), (1919.0, 500.0));
+        // 切回本机后往右还有一步的空间吗？此刻在右边缘，再往右会立刻跨到对端。
+        let step = router.step(4.0, 0.0);
+        assert_eq!(step.target, Target::Remote("peer".into()));
+    }
+
+    #[test]
+    fn switch_to_unknown_screen_is_rejected() {
+        let mut router = Router::new(&layout(), "self", None, None);
+        assert!(!router.switch_to(Target::Remote("nope".into())));
+    }
+
+    #[test]
     fn layout_without_self_screen_gets_one() {
         let router = Router::new(&[], "self", Some((2560, 1440)), None);
         assert_eq!(router.screens().len(), 1);
@@ -523,6 +573,22 @@ impl Hub {
             "active_peer": router.active_peer(),
             "error": *lock(&self.last_error),
         })
+    }
+
+    /// 显式切换输入焦点；`target` 必须是 `local` 或布局里存在的对端 id。
+    pub fn switch(&self, target: Target) -> Result<(), anyhow::Error> {
+        if !self.is_running() {
+            return Err(anyhow!("抓取没有运行，先 meshd capture start"));
+        }
+        let mut router = lock(&self.router);
+        let label = match &target {
+            Target::Local => "local".to_string(),
+            Target::Remote(id) => id.clone(),
+        };
+        if !router.switch_to(target) {
+            return Err(anyhow!("指针已经在 {label} 上"));
+        }
+        Ok(())
     }
 
     fn set_error(&self, error: Option<String>) {

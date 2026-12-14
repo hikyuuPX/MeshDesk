@@ -76,6 +76,11 @@ enum Command {
         #[command(subcommand)]
         action: CaptureCommand,
     },
+    /// 显式切换输入焦点：local 或对端 id（Wayland 下代替边缘越界）
+    Switch {
+        /// `local` 或对端设备 id
+        target: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -133,7 +138,16 @@ async fn main() -> Result<()> {
         Command::Disconnect => disconnect(),
         Command::Forward { event } => forward(event),
         Command::Capture { action } => capture(action),
+        Command::Switch { target } => switch(&target),
     }
+}
+
+fn switch(target: &str) -> Result<()> {
+    let client = client::Client::connect()?;
+    let payload = serde_json::json!({ "target": target }).to_string();
+    let (status, body) = client.post_json("/api/v1/switch", &payload)?;
+    expect_success(status, &body)?;
+    print_capture(&body)
 }
 
 fn capture(action: CaptureCommand) -> Result<()> {
@@ -354,28 +368,62 @@ async fn serve() -> Result<()> {
 }
 
 /// 选择输入与剪贴板后端；图形会话不可用时返回 `None`，由调用方降级。
+///
+/// 优先级：Wayland 会话下先试 uinput（内核级虚拟鼠标，原生 Wayland 窗口也收得到），
+/// 失败再退回 X11/XTEST；X11 会话下直接用 XTEST（能绝对定位，边缘越界更准）。
 fn build_backends() -> Option<(Box<dyn InputSink>, Box<dyn Clipboard>)> {
     #[cfg(all(unix, not(target_os = "macos")))]
     {
+        let clipboard: Box<dyn Clipboard> =
+            match meshdesk_input::clipboard::ArboardClipboard::connect() {
+                Ok(clipboard) => Box::new(clipboard),
+                Err(err) => {
+                    tracing::warn!(%err, "剪贴板后端不可用，降级为占位实现");
+                    Box::new(meshdesk_input::MemoryClipboard::default())
+                }
+            };
+
+        #[cfg(target_os = "linux")]
+        if is_wayland() {
+            match meshdesk_input::UinputSink::connect() {
+                Ok(sink) => {
+                    tracing::info!("输入后端：uinput 虚拟鼠标（Wayland 会话）");
+                    return Some((Box::new(sink), clipboard));
+                }
+                Err(err) => tracing::warn!(%err, "uinput 不可用，尝试 X11 后端"),
+            }
+        }
+
         if std::env::var_os("DISPLAY").is_some() {
             match meshdesk_input::x11::X11Sink::connect() {
-                Ok(sink) => match meshdesk_input::clipboard::ArboardClipboard::connect() {
-                    Ok(clipboard) => {
-                        warn_if_wayland();
-                        return Some((Box::new(sink), Box::new(clipboard)));
-                    }
-                    Err(err) => tracing::warn!(%err, "剪贴板后端不可用，降级为占位实现"),
-                },
+                Ok(sink) => {
+                    warn_if_wayland();
+                    return Some((Box::new(sink), clipboard));
+                }
                 Err(err) => tracing::warn!(%err, "X11 输入后端不可用，降级为占位实现"),
             }
+        }
+
+        // 纯 Wayland（没有 DISPLAY）：XTEST 用不了，但 uinput 仍然可以注入。
+        #[cfg(target_os = "linux")]
+        match meshdesk_input::UinputSink::connect() {
+            Ok(sink) => {
+                tracing::info!("输入后端：uinput 虚拟鼠标（无 X11）");
+                return Some((Box::new(sink), clipboard));
+            }
+            Err(err) => tracing::warn!(%err, "uinput 也不可用"),
         }
     }
     None
 }
 
+fn is_wayland() -> bool {
+    std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland")
+}
+
 /// Wayland 会话下 XTEST 只作用于 XWayland 客户端，提前把限制说清楚。
 fn warn_if_wayland() {
-    if std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland") {
+    if is_wayland() {
         tracing::warn!(
             "当前是 Wayland 会话：X11 后端只影响 XWayland 应用，原生 Wayland 窗口收不到注入事件"
         );

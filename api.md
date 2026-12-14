@@ -128,6 +128,13 @@ Flutter UI / CLI 与 `meshd` 之间的契约。M0 用回环 TCP，M1 换成 Unix
 - 守护进程退出或 `capture stop` 会自动 `ungrab`，指针交还系统。
 - 只听 `config.layout`：布局里只有本机屏时不会跨屏。
 
+### `POST /api/v1/switch`（hub 侧）
+
+显式切换输入焦点：`{"target": "local"}` 或 `{"target": "<对端 id>"}`。
+返回与 `status.capture` 相同的对象；抓取没运行、目标不在布局里、或已经在该屏上时返回 `500`
+（错误里写明原因）。Wayland 下这是唯一的跨屏方式：合成设备只能相对移动，
+判断不了"光标是否推到屏幕边缘"。
+
 ### `POST /api/v1/inject`
 
 请求体是一条数据面输入事件（形状见文末）。M1 用它做本机自测，M2 起数据面直接复用同一实现。
