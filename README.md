@@ -112,36 +112,39 @@ height = 1080
 ```
 
 ```bash
-meshd capture start     # 接管指针；此时只有 MeshDesk 能看到鼠标事件
+meshd capture start     # 接管键盘和指针；此时只有 MeshDesk 能看到键鼠事件
 meshd capture status    # 抓到了哪些设备、虚拟坐标、当前在哪块屏
 meshd capture stop      # 交还系统（守护进程退出时也会自动交还）
 ```
 
 行为说明：
 
-- **注入后端自动选择**：Wayland 会话优先用 `uinput` 合成一个内核级虚拟鼠标
-  （`MeshDesk Virtual Mouse`，GNOME/KDE 原生窗口也收得到），X11 会话用 XTEST。
-  实际选了哪个看 `/api/v1/status` 的 `input_backend`（`uinput` 或 `x11-xtest`），
-  守护进程启动日志里也会打一行「输入后端」。
-- X11 会话下，指针移到两块屏的交界自动切换：本机屏用 XTEST 绝对定位，对端屏转发相对增量，
-  跨屏那一刻先发一次绝对坐标，保证两边光标位置一致。
-- **Wayland 会话下也能边缘越界**：`capture start` 时会先把光标归零到桌面左上角
-  （合成设备只能相对移动，归零后坐标靠增量累加就是准的），之后照常按布局判断越界。
-  万一光标停在边界上想主动换屏，也可以用显式切换：
+- **注入后端自动选择**：Wayland 会话优先用 `uinput` 合成内核级虚拟鼠标和虚拟键盘
+  （`MeshDesk Virtual Mouse` / `MeshDesk Virtual Keyboard`，GNOME/KDE 原生窗口也收得到），
+  X11 会话用 XTEST。实际选了哪个看 `/api/v1/status` 的 `input_backend`
+  （`uinput` 或 `x11-xtest`），守护进程启动日志里也会打一行「输入后端」。
+- 指针移到两块屏的交界自动切换：本机屏和对端屏都按绝对坐标注入（对端坐标 = 虚拟坐标 −
+  对端桌面原点），越界时两端光标自然落到各自对应的边缘。Wayland 下 `uinput` 的绝对坐标
+  不受指针加速影响，不会漂移。
+- `capture start` 时，绝对注入后端会把光标注到本机第一块屏的中心；只有拿不到绝对定位
+  的老式相对后端才会把光标钳制到左上角再累加。
+- **键盘跟着指针走**：指针在本机时按键注入本机，指针切到对端后按键转发到对端。
+  按键用 `evdev:<code>` 原始键码，接收端按同一个键码注入；长按重复由接收端合成，
+  不逐条转发重复事件（`value == 2` 被忽略）。若想主动换屏：
 
   ```bash
-  meshd switch <对端 id>   # 输入焦点切到对端屏
+  meshd switch <对端 id>   # 输入焦点切到对端屏（键盘也一起过去）
   meshd switch local       # 切回本机屏
   ```
 
   切换后虚拟坐标会投影到目标屏边界，之后的移动从那里继续，不会立刻又弹回去。
-  注意 `capture start` 瞬间光标会跳到左上角，这是归零动作，不是 bug。
 - 布局里没有的对端屏永远不会被切到；只有本机屏时 `capture start` 会在日志里警告。
 - 对端链路失败会退避 2 秒再试，不会因为鼠标移动把日志刷爆。
-- 键盘抓取还没做（M3）：目前只有指针跨屏，对端要打字仍得靠 `forward` 或切 KVM。
 - uinput 需要 `/dev/uinput` 写权限（上面那条 udev 规则）；没有权限时 daemon 会打警告并退回 XTEST。
 - 抓取期间 Wayland 原生应用不会收到真实硬件事件（已被独占），注入走 `uinput`
   后它们能收到合成事件；如果用 XTEST 回退，则只有 XWayland 客户端收得到。
+- 抓取键盘会独占本机所有键盘设备；抓取期间键盘事件只能经由 MeshDesk 注入，所以
+  后端不支持键盘注入（`input_backend = null`）时只会抓指针，不会抓键盘。
 
 ## 平台
 

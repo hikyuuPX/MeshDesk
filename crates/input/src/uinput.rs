@@ -19,6 +19,11 @@ use crate::{InputError, InputSink};
 
 /// `uinput` 设备名；抓取端会跳过带这个前缀的设备，避免自己抓自己。
 pub const VIRTUAL_NAME: &str = "MeshDesk Virtual Mouse";
+/// 虚拟键盘设备名；同样带 `MeshDesk` 前缀。
+pub const KEYBOARD_NAME: &str = "MeshDesk Virtual Keyboard";
+
+/// Linux 键盘键码上限（`KEY_MAX`），虚拟键盘按这个范围声明能力。
+const KEY_MAX: u16 = 0x2ff;
 
 /// 设备绝对坐标轴的上限；实际像素坐标按本机桌面尺寸线性映射进来。
 const AXIS_MAX: i32 = 65535;
@@ -26,6 +31,8 @@ const AXIS_MAX: i32 = 65535;
 /// 内核级虚拟鼠标（绝对定位 + 相对滚轮）。
 pub struct UinputSink {
     device: VirtualDevice,
+    /// 独立的虚拟键盘设备；键位与物理键盘一致，布局由接收端决定。
+    keyboard: VirtualDevice,
     /// 本机桌面包围盒的像素尺寸，用来把绝对坐标归一化到设备轴范围。
     size: (u32, u32),
     /// 最近一次注入的桌面像素坐标；收到相对位移时据此推算新位置。
@@ -63,8 +70,20 @@ impl UinputSink {
             .map_err(|err| InputError::Uinput(err.to_string()))?
             .build()
             .map_err(|err| InputError::Uinput(err.to_string()))?;
+
+        // 虚拟键盘声明 Linux 的整个键码范围，这样任何键盘事件都能注入。
+        let key_codes = AttributeSet::from_iter((1..=KEY_MAX).map(KeyCode));
+        let keyboard = VirtualDevice::builder()
+            .map_err(|err| InputError::Uinput(err.to_string()))?
+            .name(KEYBOARD_NAME)
+            .with_keys(&key_codes)
+            .map_err(|err| InputError::Uinput(err.to_string()))?
+            .build()
+            .map_err(|err| InputError::Uinput(err.to_string()))?;
+
         Ok(Self {
             device,
+            keyboard,
             size: (1920, 1080),
             position: None,
         })
@@ -96,6 +115,11 @@ fn button_code(button: MouseButton) -> KeyCode {
 
 fn rel_event(code: RelativeAxisCode, value: i32) -> RawEvent {
     RawEvent::new(EventType::RELATIVE.0, code.0, value)
+}
+
+/// 协议里的键盘事件统一是 `evdev:<code>`；取不出数字就忽略。
+pub(crate) fn evdev_number(code: &str) -> Option<u16> {
+    code.strip_prefix("evdev:")?.parse().ok()
 }
 
 impl InputSink for UinputSink {
@@ -145,8 +169,17 @@ impl InputSink for UinputSink {
                     .emit(&events)
                     .map_err(|err| InputError::Uinput(err.to_string()))?;
             }
-            InputEvent::Key { .. } => {
-                // 键盘还没接进抓取（M3）：这里没有按键集合可以合成，忽略而不是报错。
+            InputEvent::Key { code, pressed, .. } => {
+                // 键码统一是 `evdev:<code>`，直接按同一个键码注入，跨机布局
+                // 由接收端合成器的 XKB 决定；`modifiers` 只是修饰键快照，不需要用。
+                if let Some(raw) = evdev_number(code) {
+                    self.keyboard
+                        .emit(&[
+                            RawEvent::new(EventType::KEY.0, raw, i32::from(*pressed)),
+                            syn(),
+                        ])
+                        .map_err(|err| InputError::Uinput(err.to_string()))?;
+                }
             }
         }
         Ok(())
@@ -193,6 +226,13 @@ mod tests {
         // 轴范围中点对应最后像素坐标的中点。
         let mid = scale_axis((4480.0 - 1.0) / 2.0, 4480);
         assert!((mid - AXIS_MAX / 2).abs() <= 1);
+    }
+
+    #[test]
+    fn evdev_key_events_are_parsed() {
+        assert_eq!(evdev_number("evdev:30"), Some(30));
+        assert_eq!(evdev_number("evdev:not-a-number"), None);
+        assert_eq!(evdev_number("KeyA"), None);
     }
 
     #[test]

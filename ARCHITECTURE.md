@@ -88,8 +88,13 @@ hub 侧的输入循环：`evdev` 独占指针 → 相对位移累加到虚拟坐
   老对端若只支持相对坐标，收到绝对事件也不应报错。
 - `POST /api/v1/switch`（`meshd switch <target>`）仍保留，用于显式切换（光标正好停在
   边界上时），切换时把虚拟坐标投影到目标屏边界，避免下一次移动立刻弹回。
-- 键盘抓取延后到 M3：修饰键状态、按键重复、两端 XKB 布局差异需要单独设计，
-  不能简单照搬指针的做法。
+- 键盘抓取：与指针同一条抓取管线，`evdev` 键盘设备一起 `grab`；键码以
+  `evdev:<code>` 原始形式转发并注入同一个键码，修饰键就是普通按键事件（Shift/Control
+  自己按下/抬起），两端 XKB 布局差异留给接收端合成器。按键自动重复（`value == 2`）
+  不转发，由接收端在按住期间合成。键盘归属跟随指针所在屏：`Router::route` 的非指针
+  分支在 active 为对端时走 `Routed::Remote`，否则注回本机。接收端 `uinput` 有独立的
+  `MeshDesk Virtual Keyboard` 设备；X11 用 XTEST，接收端 keycode = evdev code + 8。
+  抓取键盘只在输入后端支持键盘注入（`x11-xtest` / `uinput`）时开启。
 
 ## 本地 IPC
 

@@ -7,8 +7,9 @@
 //! 权限：`/dev/input/event*` 属于 `input` 组，需要
 //! `sudo usermod -aG input $USER` 后重新登录。
 //!
-//! M2.5 只抓指针（含按键与滚轮）。键盘留给 M3：需要处理修饰键状态、
-//! 按键重复与两端 XKB 布局差异，值得单独做。
+//! 抓取指针（含按键与滚轮）和键盘；键盘事件以 `evdev:<code>` 原始键码
+//! 转发，接收端按同一个键码注入，两端 XKB 布局差异由接收端合成器处理。
+//! 按键自动重复（value == 2）不转发，由接收端在按住期间自己产生。
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -106,18 +107,27 @@ impl Capture {
         out
     }
 
-    /// 抓取所有指针设备，每个事件回调一次。
+    /// 抓取指针设备（以及可选的键盘），每个事件回调一次。
     ///
     /// 回调在独立的抓取线程里执行，必须足够快；daemon 用一个无界通道转给异步任务。
-    pub fn start<F>(on_event: F) -> Result<Self, InputError>
+    /// `grab_keyboard` 为 false 时只抓指针，保留本机键盘直通。
+    pub fn start<F>(on_event: F, grab_keyboard: bool) -> Result<Self, InputError>
     where
         F: Fn(InputEvent) + Send + Sync + 'static,
     {
+        let mut has_pointer = false;
         let targets: Vec<DeviceSummary> = Self::discover()
             .into_iter()
-            .filter(|device| device.kind.has_pointer())
+            .filter(|device| {
+                if device.kind.has_pointer() {
+                    has_pointer = true;
+                    true
+                } else {
+                    grab_keyboard && matches!(device.kind, DeviceKind::Keyboard)
+                }
+            })
             .collect();
-        if targets.is_empty() {
+        if !has_pointer {
             return Err(InputError::Capture(
                 "没有找到可抓取的指针设备（检查 /dev/input 权限）".to_string(),
             ));

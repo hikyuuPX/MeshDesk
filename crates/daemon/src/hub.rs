@@ -405,6 +405,40 @@ mod tests {
     }
 
     #[test]
+    fn key_events_follow_the_local_side() {
+        let mut router = Router::new(&layout(), "self", None, Some((100.0, 100.0)));
+        let event = InputEvent::Key {
+            code: "evdev:30".into(),
+            pressed: true,
+            modifiers: Vec::new(),
+        };
+        assert!(matches!(router.route(&event), Routed::Local(_)));
+    }
+
+    #[test]
+    fn key_events_are_forwarded_to_peer_when_pointer_is_there() {
+        let mut router = Router::new(&layout(), "self", None, Some((1925.0, 300.0)));
+        let event = InputEvent::Key {
+            code: "evdev:30".into(),
+            pressed: true,
+            modifiers: Vec::new(),
+        };
+        match router.route(&event) {
+            Routed::Remote { peer, event } => {
+                assert_eq!(peer, "peer");
+                match event {
+                    InputEvent::Key { code, pressed, .. } => {
+                        assert_eq!(code, "evdev:30");
+                        assert!(pressed);
+                    }
+                    other => panic!("意外事件：{other:?}"),
+                }
+            }
+            other => panic!("意外路由：{other:?}"),
+        }
+    }
+
+    #[test]
     fn pointer_on_own_screen_is_absolute_warp() {
         let mut router = Router::new(&layout(), "self", None, Some((100.0, 100.0)));
         let routed = router.route(&InputEvent::Pointer {
@@ -743,9 +777,14 @@ impl AppState {
             *lock(&self.hub().router) = router;
 
             let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<InputEvent>();
-            let capture = match meshdesk_input::Capture::start(move |event| {
-                let _ = tx.send(event);
-            }) {
+            // 只有能把键盘事件真正注回本机的后端才抓键盘；否则抓了也输不出来。
+            let grab_keyboard = matches!(self.input_backend(), "x11-xtest" | "uinput");
+            let capture = match meshdesk_input::Capture::start(
+                move |event| {
+                    let _ = tx.send(event);
+                },
+                grab_keyboard,
+            ) {
                 Ok(capture) => capture,
                 Err(err) => {
                     self.hub().set_error(Some(err.to_string()));
@@ -771,7 +810,7 @@ impl AppState {
             });
             *lock(&self.hub().capture) = Some(capture);
             self.hub().running.store(true, Ordering::Relaxed);
-            info!("输入抓取已启动，指针将由 MeshDesk 接管");
+            info!(grab_keyboard, "输入抓取已启动，键鼠将由 MeshDesk 接管");
 
             let state = self.clone();
             tokio::spawn(async move {
