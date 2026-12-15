@@ -4,6 +4,8 @@ pub mod capture;
 pub mod decoder;
 pub mod encoder;
 pub mod packet;
+#[cfg(target_os = "linux")]
+pub mod wayland;
 
 pub use capture::{Capturer, Frame, TestPattern};
 pub use decoder::H264Decoder;

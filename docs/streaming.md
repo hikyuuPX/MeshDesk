@@ -1,7 +1,8 @@
 # 串流（M3）设计
 
-> 当前进度：**媒体管线基础完成**（采集抽象、H.264 编解码、分片重组、回环测试、协议消息类型）。
-> QUIC 传输、daemon 集成、Flutter 画面显示、Wayland 采集与硬件编码尚未实现。
+> 当前进度：**M3 串流闭环可用**（媒体管线、QUIC 单向流、daemon 采集/编码/解码、Flutter 预览）。
+> Linux X11 与 Wayland（ScreenCast Portal + PipeWire 经 `gst-launch-1.0`）采集均已接入；
+> 硬件编码、串流参数界面与多屏裁剪尚未实现。
 
 ## 管线
 
@@ -58,7 +59,12 @@
 - `TestPattern` 用于回环测试与 CI，不依赖显示器。
 - `X11Capturer` 用 `GetImage` 抓根窗口，适用于 **Xorg** 会话。
   在 XWayland 下对根窗口 `GetImage` 返回 `BadMatch`，只适用于 X11 窗口。
-- GNOME/Wayland 需要 `xdg-desktop-portal` ScreenCast + PipeWire 采集（下一步）。
+- GNOME/Wayland 走 `xdg-desktop-portal` ScreenCast：daemon 用 ashpd 申请 PipeWire
+  节点 id，再 spawn `gst-launch-1.0 pipewiresrc path=<id> ! videoconvert ! videoscale !
+  video/x-raw,format=RGBA,width=W,height=H ! fdsink` 从 stdout 读 RGBA 帧。需要系统有
+  GStreamer 的 `pipewire` 插件；首次 `capture()` 时桌面会弹出共享选择框，用户确认后
+  会话保持到串流结束。`MESHDESK_FORCE_X11=1` 可强制 X11 采集。
+- 缩放由 `videoscale` 完成，输出尺寸与请求的编码尺寸一致。
 - 本机（Ubuntu 26.04，i7 级别 CPU）release 构建下，1080p 全运动测试图案约 **29 fps**
   （12000 kbps，openh264 软编）；debug 构建约 3 fps。1080p60 必须接硬编
   （Linux VA-API、Windows NVENC/QSV/AMF）或先以 1080p30 起步。

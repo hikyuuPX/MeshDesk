@@ -9,6 +9,8 @@ description = "MeshDesk 屏幕采集、H.264 编解码与帧封包"
 [dependencies]
 thiserror.workspace = true
 openh264 = "0.9"
+ashpd = { version = "0.12.3", features = ["tokio"] }
+tokio = { workspace = true, features = ["rt"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = { workspace = true }

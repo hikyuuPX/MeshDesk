@@ -28,7 +28,7 @@
 | --- | --- | --- |
 | `meshdesk-core` | 协议类型、配置模型、布局计算、发现抽象 | 纯 Rust，无 tokio、无平台 API |
 | `meshdesk-input` | 输入注入与剪贴板后端（`InputSink` / `Clipboard` trait） | 只依赖 core；平台 API 收敛在此 |
-| `meshdesk-media` | 屏幕采集抽象、H.264 编解码、视频分片与重组 | 只依赖 core/openh264，不依赖 tokio |
+| `meshdesk-media` | 屏幕采集（X11 / Wayland Portal）、H.264 编解码、视频分片与重组 | 只依赖 core/openh264；Wayland 采集用 ashpd + tokio |
 | `meshdesk-daemon` | 本地 IPC、发现、配对、链路、会话状态、后端装配 | 允许 tokio/axum/platform |
 
 平台相关实现放在 `meshdesk-input` 里（`x11.rs`、将来的 `windows.rs`、`wayland.rs`），
@@ -146,7 +146,7 @@ M3 换成与布局无关的物理键位码。
 | M1 | Linux X11 输入注入 + 文本剪贴板 | `crates/input`（本机侧） |
 | M2 | 局域网发现、配对、链路、远端注入（M3 起链路换 QUIC/TLS） | `daemon/{discovery,pairing,link,session,tls,link_server}.rs` |
 | M2.5 | Windows 输入注入 | `crates/input/src/windows.rs` |
-| M3 | 1080p60 串流 | `crates/media`（媒体管线已完成）+ QUIC/daemon/UI（进行中） |
+| M3 | 1080p60 串流 | `crates/media` + QUIC/daemon/UI 闭环已通，Wayland 采集已接入；硬件编码与参数 UI 待做 |
 | M4 | 4K120、虚拟显示驱动 | `driver/iddcx` |
 | M5 | 签名安装包、自动更新 | `packaging/` |
 | M6 | Wayland、macOS、安全审计 | — |

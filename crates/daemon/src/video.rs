@@ -80,10 +80,9 @@ pub fn prepare_with(
     if fps == 0 || fps > 120 {
         return Err("帧率必须在 1..=120".to_string());
     }
-    let (capturer, mut width, mut height) =
-        make_capturer(width as u32, height as u32, test_pattern)
-            .ok_or_else(|| "当前环境无法采集屏幕".to_string())?;
-    // 实际采集尺寸为准（X11 采集整块桌面），宽高取偶数以满足编码器要求。
+    let mut width = width as u32;
+    let mut height = height as u32;
+    // 实际采集尺寸为准（整块桌面），宽高取偶数以满足编码器要求。
     if !test_pattern {
         if let Ok((dw, dh)) = meshdesk_input::screen_size() {
             width = dw;
@@ -95,6 +94,8 @@ pub fn prepare_with(
     if width == 0 || height == 0 {
         return Err("屏幕尺寸无效".to_string());
     }
+    let capturer = make_capturer(width, height, test_pattern)
+        .ok_or_else(|| "当前环境无法采集屏幕".to_string())?;
     let settings = EncoderSettings {
         width,
         height,
@@ -113,19 +114,23 @@ pub fn prepare_with(
     })
 }
 
-/// 选择采集源：默认 X11；设 `MESHDESK_STREAM_TESTPATTERN=1` 时用测试图案（开发/CI）。
-fn make_capturer(
-    width: u32,
-    height: u32,
-    test_pattern: bool,
-) -> Option<(Box<dyn Capturer>, u32, u32)> {
+/// 选择采集源：测试图案优先；Wayland 会话走 Portal/PipeWire（gst-launch），
+/// 否则用 X11 整屏采集（`MESHDESK_FORCE_X11=1` 可强制 X11 便于排查）。
+fn make_capturer(width: u32, height: u32, test_pattern: bool) -> Option<Box<dyn Capturer>> {
     if test_pattern {
-        return Some((Box::new(TestPattern::new(width, height)), width, height));
+        return Some(Box::new(TestPattern::new(width, height)));
+    }
+    let wayland = std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v == "wayland")
+        || std::env::var("WAYLAND_DISPLAY").is_ok_and(|v| !v.is_empty());
+    if wayland && !std::env::var("MESHDESK_FORCE_X11").is_ok_and(|v| v == "1") {
+        if let Ok(capturer) = meshdesk_media::wayland::capturer(width, height) {
+            return Some(capturer);
+        }
     }
     #[cfg(target_os = "linux")]
     {
         if let Ok(capturer) = meshdesk_media::capture::X11Capturer::new() {
-            return Some((Box::new(capturer), width, height));
+            return Some(Box::new(capturer));
         }
     }
     None

@@ -15,8 +15,10 @@ MeshDesk 把「软件 KVM（键鼠跨屏）」和「低延迟串流（远程出�
 > 对端链路已从明文 TCP 换成 QUIC/TLS 1.3（自签证书 + 配对时记录的 SHA-256 指纹校验），
 > 配对/鉴权/剪贴板/输入全部走加密链路；M3 串流闭环已打通：`POST /api/v1/stream`
 > 请求对端画面，H.264 经 QUIC 单向流传到本机解码，界面「对端画面」窗口通过
-> `/api/v1/video`（WebSocket 二进制 JPEG）显示。当前采集源是 Linux X11 整屏
-> （Wayland 原生会话下 X11 根窗口采集会失败，需要用 Portal/PipeWire，尚未实现）；
+> `/api/v1/video`（WebSocket 二进制 JPEG）显示。采集源：X11 会话用 X11 整屏；
+> Wayland 会话走 `xdg-desktop-portal` ScreenCast + PipeWire（`gst-launch-1.0` 的
+> `pipewiresrc` 读帧，需要系统装有 GStreamer 的 `pipewire` 插件），首次采集时
+> 桌面会弹出共享选择框需手动确认一次会话；`MESHDESK_FORCE_X11=1` 可强制走 X11。
 > 开发/自测可用 `MESHDESK_STREAM_TESTPATTERN=1 meshd serve` 以测试图案作为画面源。
 
 ## 目录
@@ -197,7 +199,7 @@ meshd capture stop      # 交还系统（守护进程退出时也会自动交还
 
 | 平台 | M0 | 目标 |
 | --- | --- | --- |
-| Linux X11 | 输入注入 ✓、剪贴板 ✓ | 串流（M3） |
+| Linux X11 | 输入注入 ✓、剪贴板 ✓、串流 ✓ | 完善中 |
 | Windows 10/11 | 骨架 | 输入注入 + 虚拟显示（M2.5 / M3） |
-| Linux Wayland | 经 XWayland 部分可用 | 实验性（M6） |
+| Linux Wayland | 输入 uinput ✓、剪贴板 ✓、串流（Portal/PipeWire）✓ | 实验性（M6） |
 | macOS | 不支持 | 延后（M6 之后） |
