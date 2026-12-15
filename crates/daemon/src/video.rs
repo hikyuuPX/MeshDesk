@@ -80,18 +80,27 @@ pub fn prepare_with(
     if fps == 0 || fps > 120 {
         return Err("帧率必须在 1..=120".to_string());
     }
-    let mut width = width as u32;
-    let mut height = height as u32;
-    // 实际采集尺寸为准（整块桌面），宽高取偶数以满足编码器要求。
-    if !test_pattern {
-        if let Ok((dw, dh)) = meshdesk_input::screen_size() {
-            width = dw;
-            height = dh;
-        }
+    let desktop = if test_pattern {
+        None
+    } else {
+        meshdesk_input::screen_size().ok()
+    };
+    // 宽或高为 0 表示“原始”：跟随对端桌面尺寸；否则按请求分辨率编码（不超过桌面）。
+    let (mut width, mut height) = if width == 0 || height == 0 {
+        desktop.unwrap_or((1920, 1080))
+    } else {
+        (width as u32, height as u32)
+    };
+    if let Some((dw, dh)) = desktop {
+        let scale = (dw as f64 / width as f64)
+            .min(dh as f64 / height as f64)
+            .min(1.0);
+        width = ((width as f64 * scale) as u32) & !1;
+        height = ((height as f64 * scale) as u32) & !1;
     }
     width &= !1;
     height &= !1;
-    if width == 0 || height == 0 {
+    if width < 2 || height < 2 {
         return Err("屏幕尺寸无效".to_string());
     }
     let capturer = make_capturer(width, height, test_pattern)
@@ -136,6 +145,62 @@ fn make_capturer(width: u32, height: u32, test_pattern: bool) -> Option<Box<dyn 
     None
 }
 
+/// 把采集帧双线性缩放到编码尺寸；尺寸相同则原样返回。
+fn scale_frame(frame: &Frame, dst_width: u32, dst_height: u32) -> Frame {
+    if frame.width == dst_width && frame.height == dst_height {
+        return Frame {
+            width: frame.width,
+            height: frame.height,
+            rgba: frame.rgba.clone(),
+        };
+    }
+    let sw = frame.width as usize;
+    let sh = frame.height as usize;
+    let dw = dst_width as usize;
+    let dh = dst_height as usize;
+    if sw == 0 || sh == 0 || frame.rgba.len() < sw * sh * 4 || dw == 0 || dh == 0 {
+        return Frame {
+            width: frame.width,
+            height: frame.height,
+            rgba: frame.rgba.clone(),
+        };
+    }
+    // 16.16 定点坐标，避免每像素浮点运算。
+    let step_x = ((sw as u64) << 16) / dw as u64;
+    let step_y = ((sh as u64) << 16) / dh as u64;
+    let mut out = vec![0u8; dw * dh * 4];
+    for y in 0..dh {
+        let fy = (y as u64 * step_y) as usize;
+        let y0 = (fy >> 16).min(sh - 1);
+        let y1 = (y0 + 1).min(sh - 1);
+        let wy = (fy & 0xFFFF) as u32;
+        for x in 0..dw {
+            let fx = (x as u64 * step_x) as usize;
+            let x0 = (fx >> 16).min(sw - 1);
+            let x1 = (x0 + 1).min(sw - 1);
+            let wx = (fx & 0xFFFF) as u32;
+            let row0 = y0 * sw;
+            let row1 = y1 * sw;
+            let base = (y * dw + x) * 4;
+            for c in 0..4 {
+                let p00 = frame.rgba[(row0 + x0) * 4 + c] as u32;
+                let p10 = frame.rgba[(row0 + x1) * 4 + c] as u32;
+                let p01 = frame.rgba[(row1 + x0) * 4 + c] as u32;
+                let p11 = frame.rgba[(row1 + x1) * 4 + c] as u32;
+                let top = p00 as u64 * (0x10000 - wx) as u64 + p10 as u64 * wx as u64;
+                let bottom = p01 as u64 * (0x10000 - wx) as u64 + p11 as u64 * wx as u64;
+                let value = (top * (0x10000 - wy) as u64 + bottom * wy as u64) >> 32;
+                out[base + c] = value as u8;
+            }
+        }
+    }
+    Frame {
+        width: dst_width,
+        height: dst_height,
+        rgba: out,
+    }
+}
+
 /// 采集 → 编码 → 分片写入 QUIC 单向流；按帧率节流，取消时结束流。
 pub async fn run_sender(
     state: AppState,
@@ -165,11 +230,8 @@ pub async fn run_sender(
                         break;
                     }
                 };
-                if frame.width != plan.settings.width || frame.height != plan.settings.height {
-                    warn!(stream_id, "采集尺寸与编码尺寸不一致，结束串流");
-                    break;
-                }
                 let pts_ms = started.elapsed().as_millis() as u64;
+                let frame = scale_frame(&frame, plan.settings.width, plan.settings.height);
                 let encoded = match plan.encoder.encode(&frame, pts_ms) {
                     Ok(encoded) => encoded,
                     Err(err) => {
@@ -295,6 +357,43 @@ mod tests {
             role: Role::Hub,
         };
         AppState::new(config, identity, "token".into())
+    }
+
+    #[test]
+    fn prepare_with_test_pattern_honors_resolution() {
+        let plan = prepare_with(1, 640, 360, 30, 2000, VideoCodec::H264, true).unwrap();
+        assert_eq!((plan.settings.width, plan.settings.height), (640, 360));
+        assert_eq!(plan.settings.fps, 30);
+    }
+
+    #[test]
+    fn scale_frame_downscales_uniform_image() {
+        let frame = Frame {
+            width: 4,
+            height: 2,
+            rgba: [10u8, 20, 30, 255].repeat(8),
+        };
+        let scaled = scale_frame(&frame, 2, 1);
+        assert_eq!((scaled.width, scaled.height), (2, 1));
+        assert_eq!(scaled.rgba.len(), 2 * 1 * 4);
+        assert!(
+            scaled
+                .rgba
+                .iter()
+                .all(|v| *v == 10 || *v == 20 || *v == 30 || *v == 255)
+        );
+        assert_eq!(&scaled.rgba[0..4], &[10, 20, 30, 255]);
+    }
+
+    #[test]
+    fn scale_frame_keeps_same_size() {
+        let frame = Frame {
+            width: 2,
+            height: 2,
+            rgba: vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+        };
+        let scaled = scale_frame(&frame, 2, 2);
+        assert_eq!(scaled.rgba, frame.rgba);
     }
 
     #[tokio::test]

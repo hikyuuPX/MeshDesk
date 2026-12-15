@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'api.dart';
 import 'daemon.dart';
 import 'layout_editor.dart';
+import 'stream_params.dart';
 import 'stream_viewer.dart';
 
 /// 主界面：守护进程状态、键鼠接管、设备与配对、布局、剪贴板。
@@ -416,14 +417,15 @@ class _HomePageState extends State<HomePage> {
                   _StreamCard(
                     hasSession: status.activeSession != null,
                     busy: _busy,
-                    onOpen: () async {
+                    onOpen: (params) async {
                       final api = _api;
                       if (api == null) {
                         return;
                       }
                       await Navigator.of(context).push(
                         MaterialPageRoute<void>(
-                          builder: (_) => StreamViewerPage(api: api),
+                          builder: (_) =>
+                              StreamViewerPage(api: api, params: params),
                         ),
                       );
                     },
@@ -1234,7 +1236,7 @@ class _ClipboardCard extends StatelessWidget {
   }
 }
 
-class _StreamCard extends StatelessWidget {
+class _StreamCard extends StatefulWidget {
   const _StreamCard({
     required this.hasSession,
     required this.busy,
@@ -1243,7 +1245,14 @@ class _StreamCard extends StatelessWidget {
 
   final bool hasSession;
   final bool busy;
-  final VoidCallback onOpen;
+  final ValueChanged<StreamParams> onOpen;
+
+  @override
+  State<_StreamCard> createState() => _StreamCardState();
+}
+
+class _StreamCardState extends State<_StreamCard> {
+  StreamParams _params = const StreamParams();
 
   @override
   Widget build(BuildContext context) {
@@ -1251,28 +1260,43 @@ class _StreamCard extends StatelessWidget {
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
-        child: Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(Icons.monitor, color: theme.colorScheme.primary),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('对端画面', style: theme.textTheme.titleMedium),
-                  const SizedBox(height: 4),
-                  Text(
-                    hasSession ? '通过加密链路查看当前连接设备的桌面画面' : '先在下方连接一台已配对设备',
-                    style: theme.textTheme.bodySmall,
+            Row(
+              children: [
+                Icon(Icons.monitor, color: theme.colorScheme.primary),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('对端画面', style: theme.textTheme.titleMedium),
+                      const SizedBox(height: 4),
+                      Text(
+                        widget.hasSession
+                            ? '通过加密链路查看当前连接设备的桌面画面'
+                            : '先在下方连接一台已配对设备',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ],
                   ),
-                ],
-              ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton.tonal(
+                  key: const ValueKey('open-stream'),
+                  onPressed: widget.hasSession && !widget.busy
+                      ? () => widget.onOpen(_params)
+                      : null,
+                  child: const Text('查看画面'),
+                ),
+              ],
             ),
-            const SizedBox(width: 8),
-            FilledButton.tonal(
-              key: const ValueKey('open-stream'),
-              onPressed: hasSession && !busy ? onOpen : null,
-              child: const Text('查看画面'),
+            const SizedBox(height: 12),
+            StreamParamsPanel(
+              key: const ValueKey('home-stream-params'),
+              value: _params,
+              onChanged: (value) => setState(() => _params = value),
             ),
           ],
         ),
@@ -1280,3 +1304,4 @@ class _StreamCard extends StatelessWidget {
     );
   }
 }
+

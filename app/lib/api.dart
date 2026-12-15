@@ -411,11 +411,11 @@ class MeshDeskApi {
         .toList();
   }
 
-  /// 请求对端开始/停止串流。
+  /// 请求对端开始/停止串流；`width`/`height` 省略表示“原始”，跟随对端桌面尺寸。
   Future<void> stream(
     bool enabled, {
-    int width = 1920,
-    int height = 1080,
+    int? width,
+    int? height,
     int fps = 30,
     int bitrateKbps = 8000,
   }) async {
@@ -424,10 +424,10 @@ class MeshDeskApi {
       '/api/v1/stream',
       body: {
         'enabled': enabled,
-        'width': width,
-        'height': height,
-        'fps': fps,
-        'bitrate_kbps': bitrateKbps,
+        if (enabled) 'width': width ?? 0,
+        if (enabled) 'height': height ?? 0,
+        if (enabled) 'fps': fps,
+        if (enabled) 'bitrate_kbps': bitrateKbps,
       },
     );
   }

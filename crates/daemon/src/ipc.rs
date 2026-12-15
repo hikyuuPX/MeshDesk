@@ -357,8 +357,17 @@ async fn stream_control(
         .ok_or_else(|| ApiError::BadRequest("缺少布尔字段 enabled".to_string()))?;
     let stream_id = body.get("stream_id").and_then(Value::as_u64).unwrap_or(1) as u32;
     let message = if enabled {
-        let width = body.get("width").and_then(Value::as_u64).unwrap_or(1920) as u16;
-        let height = body.get("height").and_then(Value::as_u64).unwrap_or(1080) as u16;
+        // 宽/高为 0 或缺省表示“原始”：由对端按桌面尺寸决定。
+        let width = body
+            .get("width")
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+            .min(8192) as u16;
+        let height = body
+            .get("height")
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+            .min(8192) as u16;
         let fps = body.get("fps").and_then(Value::as_u64).unwrap_or(30) as u16;
         let bitrate_kbps = body
             .get("bitrate_kbps")

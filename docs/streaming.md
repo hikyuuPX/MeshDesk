@@ -64,14 +64,16 @@
   video/x-raw,format=RGBA,width=W,height=H ! fdsink` 从 stdout 读 RGBA 帧。需要系统有
   GStreamer 的 `pipewire` 插件；首次 `capture()` 时桌面会弹出共享选择框，用户确认后
   会话保持到串流结束。`MESHDESK_FORCE_X11=1` 可强制 X11 采集。
-- 缩放由 `videoscale` 完成，输出尺寸与请求的编码尺寸一致。
+- 缩放：Wayland 由 `videoscale` 直接输出请求尺寸；X11 先抓整屏，再由 daemon 用
+  双线性缩放到请求的编码尺寸；`width`/`height` 为 0 或省略时使用对端桌面原始尺寸，
+  超过桌面时等比缩到桌面内，宽高取偶数。
 - 本机（Ubuntu 26.04，i7 级别 CPU）release 构建下，1080p 全运动测试图案约 **29 fps**
   （12000 kbps，openh264 软编）；debug 构建约 3 fps。1080p60 必须接硬编
   （Linux VA-API、Windows NVENC/QSV/AMF）或先以 1080p30 起步。
 
 ## 下一步
 
-1. `quinn` + TLS 1.3 替换明文 TCP，视频走单向流、输入走 datagram。
-2. daemon 流会话：`stream.request/accept/reject/stop` 驱动采集编码任务。
-3. Wayland 采集（portal + PipeWire）与硬件 H.264 编码后端。
+1. 硬件 H.264 编码后端（Linux VA-API、Windows NVENC/QSV/AMF）。
+2. 多屏裁剪与单屏选择（目前采集整块桌面）。
+3. 串流参数记忆与更多分辨率/码率档位。
 4. Flutter 接收帧并显示（外部纹理，不在 Dart 里解码）。
