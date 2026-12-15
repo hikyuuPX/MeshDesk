@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="dsh-design" content="desktop windows 420x760">
+<title>PC-C · MeshDesk</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="window">
+  <div class="titlebar">
+    <span class="brand"><span class="brand-mark"><svg class="icon"><use href="icons.svg#ic-tabler-mouse-outline"></use></svg></span>MeshDesk</span>
+    <span class="titlebar-spacer"></span>
+  </div>
+
+  <div class="content">
+    <div class="head">
+      <div>
+        <h1>PC-C</h1>
+        <div class="sub"><span class="dot"></span>在线 · windows · 无屏机</div>
+      </div>
+      <div class="head-actions">
+        <a class="icon-btn" href="devices.html" aria-label="返回设备列表"><svg class="icon"><use href="icons.svg#ic-tabler-arrow-left-outline"></use></svg></a>
+      </div>
+    </div>
+
+    <section class="card">
+      <div class="card-head">
+        <svg class="icon"><use href="icons.svg#ic-tabler-device-desktop-outline"></use></svg>
+        <h2 class="card-title">打开画面窗口</h2>
+      </div>
+      <p class="small">PC-C 没有接显示器。点下面的按钮会在独立窗口里显示它的桌面，同时把键鼠与剪贴板交给它。</p>
+      <a class="btn btn-primary btn-block" href="viewer.html" style="text-decoration:none"><svg class="icon"><use href="icons.svg#ic-tabler-player-play-outline"></use></svg>打开画面窗口</a>
+      <p class="small">窗口可以单独移动、缩放或全屏，不占用 MeshDesk 主界面。</p>
+    </section>
+
+    <section class="card card-tight">
+      <div class="card-head">
+        <svg class="icon"><use href="icons.svg#ic-tabler-cpu-outline"></use></svg>
+        <h2 class="card-title">设备信息</h2>
+      </div>
+      <div class="tag-row">
+        <span class="tag"><span class="dot"></span>在线</span>
+        <span class="tag primary">已配对</span>
+        <span class="tag">当前会话</span>
+      </div>
+      <div class="device compact">
+        <div class="device-ico"><svg class="icon"><use href="icons.svg#ic-tabler-router-outline"></use></svg></div>
+        <div class="device-body">
+          <div class="device-name">地址</div>
+          <div class="device-meta">192.168.2.30 · QUIC 加密连接</div>
+        </div>
+      </div>
+      <div class="device compact">
+        <div class="device-ico"><svg class="icon"><use href="icons.svg#ic-tabler-device-desktop-outline"></use></svg></div>
+        <div class="device-body">
+          <div class="device-name">显示与输入</div>
+          <div class="device-meta">无物理屏幕 · 支持键鼠注入与剪贴板</div>
+        </div>
+      </div>
+      <div class="device compact">
+        <div class="device-ico"><svg class="icon"><use href="icons.svg#ic-tabler-wifi-outline"></use></svg></div>
+        <div class="device-body">
+          <div class="device-name">连接质量</div>
+          <div class="device-meta">延迟 4 ms · 1080p 60 fps</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <svg class="icon"><use href="icons.svg#ic-tabler-link-outline"></use></svg>
+        <h2 class="card-title">连接管理</h2>
+      </div>
+      <button class="btn btn-secondary btn-block"><svg class="icon"><use href="icons.svg#ic-tabler-power-outline"></use></svg>断开当前会话</button>
+      <button class="btn btn-ghost btn-block" style="color:#A9323C">解除配对</button>
+    </section>
+  </div>
+</div>
+</body>
+</html>

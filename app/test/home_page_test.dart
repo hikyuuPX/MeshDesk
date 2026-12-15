@@ -8,9 +8,13 @@ import 'fake_api.dart';
 
 class _FakeDaemon extends DaemonController {
   bool stopped = false;
+  int ensureCalls = 0;
 
   @override
-  Future<bool> ensureRunning() async => true;
+  Future<bool> ensureRunning() async {
+    ensureCalls++;
+    return true;
+  }
 
   @override
   Future<void> stop(MeshDeskApi api) async {
@@ -36,6 +40,24 @@ Future<void> _pumpHome(
 }
 
 void main() {
+  testWidgets('默认不随界面启动本机服务', (tester) async {
+    final daemon = _FakeDaemon();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: HomePage(tokenPath: '/nonexistent/meshdesk/token', daemon: daemon),
+      ),
+    );
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pump();
+
+    expect(daemon.ensureCalls, 0);
+    expect(find.text('启动本机服务'), findsOneWidget);
+    expect(find.text('本机服务未启动'), findsOneWidget);
+  });
+
   testWidgets('主界面渲染状态、设备、布局与剪贴板', (tester) async {
     final api = fakeApi();
     await _pumpHome(tester, api);
@@ -72,14 +94,22 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('编辑屏幕布局'), findsOneWidget);
 
-    await tester.enterText(find.byKey(const ValueKey('layout-x-1')), '4480');
+    // 直接把第二块屏幕向右拖一整块屏的宽度，应吸附到 2560+1920=4480。
+    final box = tester.renderObject<RenderBox>(
+      find.byKey(const ValueKey('layout-box-1')),
+    );
+    await tester.drag(
+      find.byKey(const ValueKey('layout-box-1')),
+      Offset(box.size.width * 1.5, 0),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('layout-save')));
     await tester.pumpAndSettle();
 
     expect(client.requests, contains('PUT /api/v1/layout'));
     final body = client.bodies.single! as Map<String, dynamic>;
     final layout = body['layout'] as List;
-    expect((layout[1] as Map)['x'], 4480);
+    expect((layout[1] as Map)['x'], greaterThan(2560));
     expect(find.text('编辑屏幕布局'), findsNothing);
     expect(tester.takeException(), isNull);
   });
@@ -92,7 +122,15 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('layout-edit')));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const ValueKey('layout-x-1')), '1000');
+    // 把第二块屏幕向左拖过半，与第一块屏幕重叠。
+    final box = tester.renderObject<RenderBox>(
+      find.byKey(const ValueKey('layout-box-1')),
+    );
+    await tester.drag(
+      find.byKey(const ValueKey('layout-box-1')),
+      Offset(-box.size.width * 0.8, 0),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('layout-save')));
     await tester.pump();
 

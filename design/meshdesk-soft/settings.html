@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="dsh-design" content="desktop windows 420x760">
+<title>设置 · MeshDesk</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="window">
+  <div class="titlebar">
+    <span class="brand"><span class="brand-mark"><svg class="icon"><use href="icons.svg#ic-tabler-mouse-outline"></use></svg></span>MeshDesk</span>
+    <span class="titlebar-spacer"></span>
+  </div>
+
+  <div class="content">
+    <div class="head">
+      <div>
+        <h1>设置</h1>
+        <div class="sub">本机 · owen</div>
+      </div>
+      <div class="head-actions">
+        <a class="icon-btn" href="home.html" aria-label="返回主界面"><svg class="icon"><use href="icons.svg#ic-tabler-arrow-left-outline"></use></svg></a>
+      </div>
+    </div>
+
+    <section class="card">
+      <div class="card-head">
+        <svg class="icon"><use href="icons.svg#ic-tabler-power-outline"></use></svg>
+        <h2 class="card-title">本机服务</h2>
+        <span class="tag"><span class="dot off"></span>未启动</span>
+      </div>
+      <p class="small">服务默认关闭，不随软件一起启动。只有手动启动后，其他设备才能发现并连接这台电脑。</p>
+      <div class="setting" style="box-shadow:none;padding:0;background:transparent">
+        <div class="setting-body">
+          <span class="setting-title">随软件自动启动</span>
+          <span class="setting-desc">关闭时每次使用前手动点「启动本机服务」</span>
+        </div>
+        <span class="switch" aria-label="随软件自动启动 关闭"></span>
+      </div>
+      <button class="btn btn-primary btn-block"><svg class="icon"><use href="icons.svg#ic-tabler-player-play-outline"></use></svg>启动本机服务</button>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <svg class="icon"><use href="icons.svg#ic-tabler-cpu-outline"></use></svg>
+        <h2 class="card-title">启动与托盘</h2>
+      </div>
+      <div class="setting">
+        <div class="setting-body">
+          <span class="setting-title">开机自启</span>
+          <span class="setting-desc">登录系统后自动打开 MeshDesk</span>
+        </div>
+        <span class="switch on" aria-label="开机自启 开启"></span>
+      </div>
+      <div class="setting">
+        <div class="setting-body">
+          <span class="setting-title">关闭窗口时最小化到托盘</span>
+          <span class="setting-desc">退出软件请使用托盘菜单里的「退出」</span>
+        </div>
+        <span class="switch on" aria-label="最小化到托盘 开启"></span>
+      </div>
+      <div class="setting">
+        <div class="setting-body">
+          <span class="setting-title">开机后显示主窗口</span>
+          <span class="setting-desc">关闭时只驻留托盘，不打断当前工作</span>
+        </div>
+        <span class="switch" aria-label="开机后显示主窗口 关闭"></span>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <svg class="icon"><use href="icons.svg#ic-tabler-device-desktop-outline"></use></svg>
+        <h2 class="card-title">本机</h2>
+      </div>
+      <div class="fields" style="grid-template-columns:1fr">
+        <div class="field">
+          <span class="label">设备名称</span>
+          <span class="value">owen</span>
+        </div>
+      </div>
+      <p class="small">设备名称会显示在布局与设备列表里；系统标识（Linux / Windows）自动读取，无需填写。</p>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <svg class="icon"><use href="icons.svg#ic-tabler-wifi-outline"></use></svg>
+        <h2 class="card-title">发现与连接</h2>
+      </div>
+      <div class="setting">
+        <div class="setting-body">
+          <span class="setting-title">局域网自动发现</span>
+          <span class="setting-desc">通过 mDNS 发现同一网络里的 MeshDesk，不需要记 IP</span>
+        </div>
+        <span class="switch on" aria-label="局域网自动发现 开启"></span>
+      </div>
+      <div class="setting">
+        <div class="setting-body">
+          <span class="setting-title">手动添加设备</span>
+          <span class="setting-desc">跨网段时填写对端地址：端口</span>
+        </div>
+        <span class="tag">可选</span>
+      </div>
+      <div class="fields" style="grid-template-columns:1fr 1fr">
+        <div class="field">
+          <span class="label">本地服务端口</span>
+          <span class="value">47800</span>
+        </div>
+        <div class="field">
+          <span class="label">设备连接端口</span>
+          <span class="value">47802</span>
+        </div>
+      </div>
+      <p class="small">连接使用 QUIC 加密，首次配对后自动记住对端身份。</p>
+      <a class="link" href="devices.html"><svg class="icon"><use href="icons.svg#ic-tabler-link-outline"></use></svg>管理配对设备</a>
+    </section>
+
+    <section class="card card-tight">
+      <div class="card-head">
+        <svg class="icon"><use href="icons.svg#ic-tabler-adjustments-outline"></use></svg>
+        <h2 class="card-title">关于</h2>
+        <span class="small">0.1.0</span>
+      </div>
+      <p class="small">一套键鼠控制多台电脑：有屏跨屏、无屏开窗口、剪贴板跟随。</p>
+    </section>
+  </div>
+</div>
+</body>
+</html>

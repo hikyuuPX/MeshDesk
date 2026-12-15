@@ -18,10 +18,11 @@
     <div class="head">
       <div>
         <h1>屏幕布局</h1>
-        <div class="sub"><span class="dot"></span>3 块屏幕 · 2 台电脑</div>
+        <div class="sub"><span class="dot"></span>3 块屏幕 · 2 台电脑 · 拖动屏幕块调整位置</div>
       </div>
       <div class="head-actions">
         <button class="icon-btn" aria-label="立即刷新"><svg class="icon"><use href="icons.svg#ic-tabler-refresh-outline"></use></svg></button>
+        <a class="icon-btn" href="settings.html" aria-label="设置"><svg class="icon"><use href="icons.svg#ic-tabler-settings-outline"></use></svg></a>
       </div>
     </div>
 
@@ -33,7 +34,7 @@
       </div>
       <div class="map" style="height:112px">
         <div class="screen local" style="left:10px;top:24px;width:146px;height:82px">本机</div>
-        <div class="screen local" style="left:156px;top:46px;width:110px;height:60px">本机</div>
+        <div class="screen local selected" style="left:156px;top:46px;width:110px;height:60px">本机</div>
         <div class="screen" style="left:266px;top:46px;width:110px;height:60px">owen</div>
       </div>
       <div class="legend">
@@ -41,6 +42,7 @@
         <span><i class="swatch local"></i>本机 1920×1080</span>
         <span><i class="swatch"></i>owen 1920×1080</span>
       </div>
+      <p class="drag-hint"><svg class="icon"><use href="icons.svg#ic-tabler-map-pin-outline"></use></svg>拖动屏幕块到想要的位置，靠近其他屏幕边缘会自动吸附对齐。</p>
     </section>
 
     <section class="card card-tight">
@@ -52,26 +54,26 @@
         <div class="device-ico"><svg class="icon"><use href="icons.svg#ic-tabler-device-desktop-outline"></use></svg></div>
         <div class="device-body">
           <div class="device-name">本机 · 主屏</div>
-          <div class="device-meta">(0, 0) · 2560×1440</div>
+          <div class="device-meta">2560×1440</div>
         </div>
       </div>
       <div class="device compact">
         <div class="device-ico"><svg class="icon"><use href="icons.svg#ic-tabler-device-desktop-outline"></use></svg></div>
         <div class="device-body">
           <div class="device-name">本机 · 副屏</div>
-          <div class="device-meta">(2560, 360) · 1920×1080</div>
+          <div class="device-meta">1920×1080</div>
         </div>
       </div>
       <div class="device compact">
         <div class="device-ico"><svg class="icon"><use href="icons.svg#ic-tabler-device-desktop-outline"></use></svg></div>
         <div class="device-body">
           <div class="device-name">owen</div>
-          <div class="device-meta">(4480, 360) · 1920×1080</div>
+          <div class="device-meta">1920×1080</div>
         </div>
       </div>
     </section>
 
-    <button class="btn btn-primary btn-block"><svg class="icon"><use href="icons.svg#ic-tabler-pencil-outline"></use></svg>编辑布局</button>
+    <p class="small">同一块屏幕只能属于一个设备；拖动完成后在编辑窗口里点「保存布局」。</p>
   </div>
 
   <nav class="tabbar" aria-label="主导航">

@@ -120,10 +120,14 @@ hub 侧的输入循环：`evdev` 独占指针 → 相对位移累加到虚拟坐
 - 图形客户端：`app/`（Flutter，Material 3）仅通过本机 HTTP API 与 `meshd` 交互，不进入数据路径；
   `app/lib/api.dart` 是纯 `dart:io` 的强类型客户端，`app/lib/home_page.dart` 每 3 秒轮询状态/设备/
   布局/配对/剪贴板。界面测试用假 HTTP 后端（`app/test/fake_api.dart`）驱动，无需真实守护进程。
-- 两端同一套界面：每台机器运行同一个 `meshdesk` 应用，`app/lib/daemon.dart` 会在界面启动时
-  查找并拉起同包内的 `meshd serve`（`scripts/package-linux.sh` 把 `meshd` 放进 Flutter bundle），
-  用户不需要在终端开关服务；界面还提供「停止本机服务」。布局在 `app/lib/layout_editor.dart`
-  中编辑并通过 `PUT /api/v1/layout` 保存，`meshd` 写回 `config.toml` 并立即生效。
+- 两端同一套界面：每台机器运行同一个 `meshdesk` 应用。**服务默认关闭**：界面启动时只同步读取
+  token 并尝试连接本机服务，不会自动拉起 `meshd serve`；用户点击「启动本机服务」后
+  `app/lib/daemon.dart` 才查找并拉起同包内的 `meshd serve`（`scripts/package-linux.sh` 把
+  `meshd` 放进 Flutter bundle），并随时可「停止本机服务」。布局在 `app/lib/layout_editor.dart`
+  中以拖动屏幕块的方式编辑（自动吸附、拒绝重叠）并通过 `PUT /api/v1/layout` 保存，
+  `meshd` 写回 `config.toml` 并立即生效。远程画面在独立窗口打开：主界面通过
+  `app/lib/viewer_window.dart` 以 `--viewer --peer=… --resolution=… --fps=… --bitrate=…`
+  启动同一个可执行文件，新进程运行 `StreamViewerPage` 并自行读取 token；主进程不阻塞于画面。
 - 界面风格：`app/lib/theme.dart` 定义柔和拟态（soft neumorphism）令牌与 `Soft*` 组件，
   与 `design/meshdesk-soft/tokens.css` 的 CSS 变量一一对应（背景 `#E9EDF2`、主色 `#3E5BD8`、
   凸起/凹槽阴影、圆角 14–24）。底部 `SoftTabBar` 五个标签页切换接管/设备/画面/布局/剪贴板。

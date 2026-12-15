@@ -1,11 +1,14 @@
 {
   "screens": {
-    "home.html": {
-      "original": {
-        "kind": "desktop",
-        "size": "420x760"
-      }
-    }
+    "home.html": { "original": { "kind": "desktop", "size": "420x760" } },
+    "onboarding.html": { "original": { "kind": "desktop", "size": "420x760" } },
+    "devices.html": { "original": { "kind": "desktop", "size": "420x760" } },
+    "device_detail.html": { "original": { "kind": "desktop", "size": "420x760" } },
+    "settings.html": { "original": { "kind": "desktop", "size": "420x760" } },
+    "stream.html": { "original": { "kind": "desktop", "size": "420x760" } },
+    "layout.html": { "original": { "kind": "desktop", "size": "420x760" } },
+    "clipboard.html": { "original": { "kind": "desktop", "size": "420x760" } },
+    "viewer.html": { "original": { "kind": "desktop", "size": "1120x700" } }
   },
   "format": "dsh-design-studio/page-settings@1"
 }

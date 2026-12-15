@@ -265,6 +265,20 @@ class MeshDeskApi {
     return '$home$sep.config${sep}meshdesk${sep}token';
   }
 
+  /// 同步读取 token，用于界面启动时立刻判断本机服务是否已经初始化。
+  static String readTokenSync([String? path]) {
+    final file = File(path ?? defaultTokenPath());
+    try {
+      final token = file.readAsStringSync().trim();
+      if (token.isEmpty) {
+        throw ApiException('token 文件为空：${file.path}');
+      }
+      return token;
+    } on FileSystemException {
+      throw ApiException('找不到 token 文件：${file.path}\n请先启动本机服务');
+    }
+  }
+
   /// 读取 token；文件不存在或为空时抛出 [ApiException]。
   static Future<String> readToken([String? path]) async {
     final file = File(path ?? defaultTokenPath());

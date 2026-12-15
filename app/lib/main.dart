@@ -7,8 +7,13 @@ import 'package:window_manager/window_manager.dart';
 import 'home_page.dart';
 import 'theme.dart';
 import 'tray.dart';
+import 'viewer_window.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
+  if (isViewerInvocation(args)) {
+    await runViewerWindow(args);
+    return;
+  }
   WidgetsFlutterBinding.ensureInitialized();
   await windowManager.ensureInitialized();
 

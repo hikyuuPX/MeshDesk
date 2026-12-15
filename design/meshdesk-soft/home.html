@@ -22,9 +22,19 @@
       </div>
       <div class="head-actions">
         <button class="icon-btn" aria-label="立即刷新"><svg class="icon"><use href="icons.svg#ic-tabler-refresh-outline"></use></svg></button>
-        <button class="icon-btn" aria-label="停止本机服务"><svg class="icon"><use href="icons.svg#ic-tabler-power-outline"></use></svg></button>
+        <a class="icon-btn" href="settings.html" aria-label="设置"><svg class="icon"><use href="icons.svg#ic-tabler-settings-outline"></use></svg></a>
       </div>
     </div>
+
+    <section class="card">
+      <div class="card-head">
+        <svg class="icon"><use href="icons.svg#ic-tabler-power-outline"></use></svg>
+        <h2 class="card-title">本机服务</h2>
+        <span class="tag"><span class="dot"></span>运行中</span>
+      </div>
+      <p class="small">本机服务默认关闭，只有手动启动后才会在后台运行；随时可以停止。</p>
+      <button class="btn btn-secondary btn-block"><svg class="icon"><use href="icons.svg#ic-tabler-player-stop-outline"></use></svg>停止本机服务</button>
+    </section>
 
     <section class="card">
       <div class="card-head">
@@ -45,7 +55,7 @@
       <div class="card-head">
         <svg class="icon"><use href="icons.svg#ic-tabler-layout-grid-outline"></use></svg>
         <h2 class="card-title">屏幕布局</h2>
-        <a class="link" href="layout.html"><svg class="icon"><use href="icons.svg#ic-tabler-pencil-outline"></use></svg>编辑</a>
+        <a class="link" href="layout.html"><svg class="icon"><use href="icons.svg#ic-tabler-pencil-outline"></use></svg>拖动调整</a>
       </div>
       <div class="map">
         <div class="screen local" style="left:8px;top:22px;width:133px;height:75px">本机</div>

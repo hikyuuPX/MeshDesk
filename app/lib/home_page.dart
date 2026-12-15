@@ -7,8 +7,8 @@ import 'api.dart';
 import 'daemon.dart';
 import 'layout_editor.dart';
 import 'stream_params.dart';
-import 'stream_viewer.dart';
 import 'theme.dart';
+import 'viewer_window.dart';
 
 /// 主界面：底部五个标签页（接管 / 设备 / 画面 / 布局 / 剪贴板）。
 class HomePage extends StatefulWidget {
@@ -63,39 +63,27 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _startup() async {
-    if (widget.api == null) {
-      // 界面自己负责拉起本机服务，用户不需要再开终端。
+    if (widget.api == null && _api == null) {
+      // 本机服务默认不随界面启动，只有用户手动点「启动本机服务」时才会拉起。
+      // 这里只尝试读取已有 token；服务从未启动过时保持离线视图。
       try {
-        await _daemon.ensureRunning();
-      } on DaemonException catch (err) {
+        final token = MeshDeskApi.readTokenSync(widget.tokenPath);
         if (!mounted) {
           return;
         }
-        setState(() => _setupError = err.message);
-        return;
-      }
-      if (!mounted) {
-        return;
-      }
-      if (_api == null) {
-        try {
-          final token = await MeshDeskApi.readToken(widget.tokenPath);
-          if (!mounted) {
-            return;
-          }
-          setState(() {
-            _api = MeshDeskApi(token: token);
-            _setupError = null;
-          });
-        } on ApiException catch (err) {
-          if (!mounted) {
-            return;
-          }
-          setState(() => _setupError = err.message);
+        setState(() {
+          _api = MeshDeskApi(token: token);
+          _setupError = null;
+        });
+      } on ApiException {
+        if (!mounted) {
           return;
         }
-      } else {
-        setState(() => _setupError = null);
+        setState(() {
+          _api = null;
+          _offlineError = '本机服务未启动';
+        });
+        return;
       }
     }
     await _refresh();
@@ -165,6 +153,19 @@ class _HomePageState extends State<HomePage> {
     } finally {
       if (mounted) {
         setState(() => _busy = false);
+      }
+    }
+  }
+
+  Future<void> _openViewer(StreamParams params) async {
+    final status = _status;
+    final session = status?.activeSession;
+    final name = session == null ? '对端' : _nameOf(session);
+    try {
+      await openViewerWindow(params: params, peerName: name);
+    } on Object catch (err) {
+      if (mounted) {
+        _toast('无法打开画面窗口：$err');
       }
     }
   }
@@ -401,18 +402,7 @@ class _HomePageState extends State<HomePage> {
                     ? null
                     : _nameOf(status.activeSession!),
                 busy: _busy,
-                onOpen: (params) async {
-                  final api = _api;
-                  if (api == null) {
-                    return;
-                  }
-                  await Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) =>
-                          StreamViewerPage(api: api, params: params),
-                    ),
-                  );
-                },
+                onOpen: _openViewer,
               ),
               _buildLayoutTab(status),
               _buildClipboardTab(status),
@@ -465,15 +455,46 @@ class _HomePageState extends State<HomePage> {
               tooltip: '立即刷新',
               onPressed: _refresh,
             ),
-            if (widget.api == null || widget.daemon != null)
-              SoftIconButton(
-                key: const ValueKey('stop-daemon'),
-                icon: Icons.power_settings_new_outlined,
-                tooltip: '停止本机服务',
-                onPressed: _busy ? null : _stopService,
-              ),
           ],
         ),
+        SoftCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(
+                    Icons.dns_outlined,
+                    size: 19,
+                    color: MeshColors.primary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text('本机服务', style: theme.textTheme.titleMedium),
+                  ),
+                  const SoftTag(label: '运行中', dotColor: MeshColors.green),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '本机服务默认关闭，只有手动启动后才会在后台运行；随时可以停止。',
+                style: theme.textTheme.bodySmall,
+              ),
+              if (widget.api == null || widget.daemon != null) ...[
+                const SizedBox(height: 12),
+                SoftSecondaryButton(
+                  key: const ValueKey('stop-daemon'),
+                  icon: Icons.power_settings_new_outlined,
+                  label: '停止本机服务',
+                  small: true,
+                  height: 38,
+                  onPressed: _busy ? null : _stopService,
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
         SoftCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1629,7 +1650,7 @@ class _StreamTabState extends State<_StreamTab> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      '点击下方按钮开始查看对端桌面',
+                      '点击下方按钮，在独立窗口中打开对端桌面',
                       style: theme.textTheme.bodySmall,
                     ),
                   ],
@@ -1638,8 +1659,8 @@ class _StreamTabState extends State<_StreamTab> {
               const SizedBox(height: 12),
               SoftPrimaryButton(
                 key: const ValueKey('open-stream'),
-                icon: Icons.play_arrow_outlined,
-                label: '查看画面',
+                icon: Icons.open_in_new_rounded,
+                label: '独立窗口查看',
                 expand: true,
                 onPressed: widget.hasSession && !widget.busy
                     ? () => widget.onOpen(_params)
@@ -1650,7 +1671,7 @@ class _StreamTabState extends State<_StreamTab> {
         ),
         const SizedBox(height: 10),
         Text(
-          '画面通过本地 WebSocket 送达到界面，经由 QUIC 加密链路从对端取得。',
+          '画面会打开一个独立窗口显示；窗口通过本地 WebSocket 接收帧，经由 QUIC 加密链路从对端取得。',
           style: theme.textTheme.bodySmall,
         ),
       ],

@@ -16,11 +16,15 @@ class StreamViewerPage extends StatefulWidget {
     required this.api,
     this.params = const StreamParams(),
     this.peerName = '对端',
+    this.onClose,
   });
 
   final MeshDeskApi api;
   final StreamParams params;
   final String peerName;
+
+  /// 独立窗口模式下由宿主关闭窗口；为空时作为页面返回上一级。
+  final VoidCallback? onClose;
 
   @override
   State<StreamViewerPage> createState() => _StreamViewerPageState();
@@ -261,9 +265,12 @@ class _StreamViewerPageState extends State<StreamViewerPage> {
               Row(
                 children: [
                   SoftIconButton(
-                    icon: Icons.arrow_back_rounded,
-                    tooltip: '返回',
-                    onPressed: () => Navigator.of(context).pop(),
+                    icon: widget.onClose == null
+                        ? Icons.arrow_back_rounded
+                        : Icons.close_rounded,
+                    tooltip: widget.onClose == null ? '返回' : '关闭窗口',
+                    onPressed:
+                        widget.onClose ?? () => Navigator.of(context).pop(),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
