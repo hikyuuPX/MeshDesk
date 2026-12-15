@@ -13,6 +13,7 @@ mod session;
 mod state;
 mod tls;
 mod util;
+mod video;
 
 use std::path::Path;
 

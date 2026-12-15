@@ -411,6 +411,37 @@ class MeshDeskApi {
         .toList();
   }
 
+  /// 请求对端开始/停止串流。
+  Future<void> stream(
+    bool enabled, {
+    int width = 1920,
+    int height = 1080,
+    int fps = 30,
+    int bitrateKbps = 8000,
+  }) async {
+    await _request(
+      'POST',
+      '/api/v1/stream',
+      body: {
+        'enabled': enabled,
+        'width': width,
+        'height': height,
+        'fps': fps,
+        'bitrate_kbps': bitrateKbps,
+      },
+    );
+  }
+
+  /// 连接画面预览通道；守护进程以二进制 WebSocket 消息推送 JPEG 帧。
+  Future<WebSocket> videoSocket() {
+    final scheme = _base.scheme == 'https' ? 'wss' : 'ws';
+    final url = _base.replace(scheme: scheme, path: '/api/v1/video').toString();
+    return WebSocket.connect(
+      url,
+      headers: {HttpHeaders.authorizationHeader: 'Bearer $token'},
+    );
+  }
+
   /// 请求守护进程退出；退出后本机服务可由界面再次启动。
   Future<void> shutdown() async {
     await _request('POST', '/api/v1/shutdown');

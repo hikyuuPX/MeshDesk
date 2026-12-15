@@ -106,7 +106,15 @@ async fn handle(
             info!(%peer, %device_id, "数据链路已建立");
             let (tx, rx) = tokio::sync::mpsc::channel(64);
             let link_id = state.attach_peer_link(tx);
-            let result = data_loop(state.clone(), recv, send, device_id.clone(), rx).await;
+            let result = data_loop(
+                state.clone(),
+                conn.clone(),
+                recv,
+                send,
+                device_id.clone(),
+                rx,
+            )
+            .await;
             state.detach_peer_link(link_id);
             info!(%device_id, "数据链路关闭");
             result
@@ -135,6 +143,7 @@ async fn wait_for_peer_close(conn: &quinn::Connection) {
 
 async fn data_loop<R, W>(
     state: AppState,
+    conn: quinn::Connection,
     mut reader: R,
     mut writer: W,
     device_id: String,
@@ -175,6 +184,48 @@ where
                         }
                     }
                     PeerMessage::Pong { .. } => {}
+                    PeerMessage::StreamRequest {
+                        stream_id,
+                        width,
+                        height,
+                        fps,
+                        bitrate_kbps,
+                        codec,
+                        ..
+                    } => {
+                        match crate::video::prepare(stream_id, width, height, fps, bitrate_kbps, codec) {
+                            Ok(plan) => {
+                                let cancelled = state.register_stream(stream_id);
+                                let accept = plan.accept.clone();
+                                if write_message(&mut writer, &accept).await.is_err() {
+                                    state.unregister_stream(stream_id);
+                                    break;
+                                }
+                                tokio::spawn(crate::video::run_sender(
+                                    state.clone(),
+                                    conn.clone(),
+                                    plan,
+                                    cancelled,
+                                ));
+                            }
+                            Err(reason) => {
+                                info!(%device_id, stream_id, %reason, "拒绝串流请求");
+                                if write_message(
+                                    &mut writer,
+                                    &PeerMessage::stream_reject(stream_id, reason),
+                                )
+                                .await
+                                .is_err()
+                                {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    PeerMessage::StreamStop { stream_id, .. } => {
+                        state.cancel_stream(stream_id);
+                    }
+                    PeerMessage::StreamAccept { .. } | PeerMessage::StreamReject { .. } => {}
                     other => warn!(%device_id, kind = other.kind(), "数据通道收到意外消息"),
                 }
             }

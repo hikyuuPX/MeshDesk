@@ -11,7 +11,7 @@ use axum::{
     routing::{get, post, put},
 };
 use meshdesk_core::config::ScreenRect;
-use meshdesk_core::protocol::{DaemonEvent, EVENT_SCHEMA, InputEvent};
+use meshdesk_core::protocol::{DaemonEvent, EVENT_SCHEMA, InputEvent, VideoCodec};
 use meshdesk_input::InputError;
 use serde_json::{Value, json};
 use tokio::time::{self, Duration};
@@ -36,6 +36,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/events", get(events))
         .route("/api/v1/inject", post(inject))
         .route("/api/v1/clipboard", get(clipboard_get).put(clipboard_set))
+        .route("/api/v1/stream", post(stream_control))
+        .route("/api/v1/video", get(video))
         .with_state(state)
 }
 
@@ -340,6 +342,80 @@ async fn pump(mut socket: WebSocket, st: AppState) {
 async fn send_event(socket: &mut WebSocket, event: &DaemonEvent) -> Result<(), axum::Error> {
     let text = serde_json::to_string(event).expect("DaemonEvent 必须可序列化");
     socket.send(Message::Text(text.into())).await
+}
+
+/// 请求对端开始/停止串流；实际帧通过 QUIC 单向流抵达后由 `/api/v1/video` 推送。
+async fn stream_control(
+    headers: HeaderMap,
+    State(st): State<AppState>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, ApiError> {
+    auth(&headers, &st)?;
+    let enabled = body
+        .get("enabled")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| ApiError::BadRequest("缺少布尔字段 enabled".to_string()))?;
+    let stream_id = body.get("stream_id").and_then(Value::as_u64).unwrap_or(1) as u32;
+    let message = if enabled {
+        let width = body.get("width").and_then(Value::as_u64).unwrap_or(1920) as u16;
+        let height = body.get("height").and_then(Value::as_u64).unwrap_or(1080) as u16;
+        let fps = body.get("fps").and_then(Value::as_u64).unwrap_or(30) as u16;
+        let bitrate_kbps = body
+            .get("bitrate_kbps")
+            .and_then(Value::as_u64)
+            .unwrap_or(8000) as u32;
+        meshdesk_core::protocol::PeerMessage::stream_request(
+            stream_id,
+            width,
+            height,
+            fps,
+            bitrate_kbps,
+            VideoCodec::H264,
+        )
+    } else {
+        meshdesk_core::protocol::PeerMessage::stream_stop(stream_id)
+    };
+    if !st.send_to_peer(message) {
+        return Err(ApiError::Conflict("当前没有可用的对端链路".to_string()));
+    }
+    Ok(Json(
+        json!({ "ok": true, "stream_id": stream_id, "enabled": enabled }),
+    ))
+}
+
+/// 订阅对端画面预览：每收到新帧就以二进制 WebSocket 消息推送一张 JPEG。
+async fn video(headers: HeaderMap, State(st): State<AppState>, ws: WebSocketUpgrade) -> Response {
+    if let Err(err) = auth(&headers, &st) {
+        return err.into_response();
+    }
+    ws.on_upgrade(move |socket| push_video(socket, st))
+}
+
+async fn push_video(mut socket: WebSocket, st: AppState) {
+    let mut frames = st.subscribe_video();
+    loop {
+        let frame = frames.borrow().clone();
+        if let Some(frame) = frame {
+            if socket
+                .send(Message::Binary(frame.jpeg.clone().into()))
+                .await
+                .is_err()
+            {
+                break;
+            }
+        }
+        tokio::select! {
+            changed = frames.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+            }
+            incoming = socket.recv() => match incoming {
+                None | Some(Ok(Message::Close(_))) | Some(Err(_)) => break,
+                Some(Ok(_)) => {}
+            },
+        }
+    }
 }
 
 fn auth(headers: &HeaderMap, st: &AppState) -> Result<(), ApiError> {

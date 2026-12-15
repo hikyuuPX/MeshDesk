@@ -1,0 +1,340 @@
+//! 串流数据面：H.264 采集编码 → QUIC 单向流传帧 → 解码 → 本地 JPEG 预览。
+//!
+//! 控制消息（`stream.request/accept/reject/stop`）仍走对端链路的双向控制流；
+//! 每路视频在 QUIC 连接上各开一条单向流，流内每帧分片前加 4 字节大端长度。
+
+use meshdesk_core::protocol::{PeerMessage, VideoCodec};
+use meshdesk_media::{
+    Capturer, DEFAULT_MAX_PAYLOAD, EncoderSettings, Frame, FrameAssembler, H264Decoder,
+    H264Encoder, TestPattern, fragment_frame,
+};
+use std::sync::Arc;
+use tracing::{info, warn};
+
+use crate::state::AppState;
+
+/// 当前最新一帧的 JPEG 预览，供本地界面通过 WebSocket 拉取。
+#[derive(Debug, Clone)]
+pub struct LatestFrame {
+    pub jpeg: Vec<u8>,
+}
+
+/// 把 RGBA 帧编码成 JPEG（质量 0-100）。
+pub fn encode_jpeg(frame: &Frame, quality: u8) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let encoder = jpeg_encoder::Encoder::new(&mut out, quality);
+    encoder
+        .encode(
+            &frame.rgba,
+            frame.width as u16,
+            frame.height as u16,
+            jpeg_encoder::ColorType::Rgba,
+        )
+        .ok()?;
+    Some(out)
+}
+
+/// 发送端准备结果：接受消息 + 采集器 + 编码器 + 实际参数。
+pub struct SendPlan {
+    pub accept: PeerMessage,
+    pub stream_id: u32,
+    pub capturer: Box<dyn Capturer>,
+    pub encoder: H264Encoder,
+    pub settings: EncoderSettings,
+}
+
+/// 校验请求并准备采集/编码器；任何一步失败都返回给 hub 的拒绝原因。
+pub fn prepare(
+    stream_id: u32,
+    width: u16,
+    height: u16,
+    fps: u16,
+    bitrate_kbps: u32,
+    codec: VideoCodec,
+) -> Result<SendPlan, String> {
+    let test_pattern = std::env::var("MESHDESK_STREAM_TESTPATTERN").is_ok_and(|v| v == "1");
+    prepare_with(
+        stream_id,
+        width,
+        height,
+        fps,
+        bitrate_kbps,
+        codec,
+        test_pattern,
+    )
+}
+
+/// 与 `prepare` 相同，但采集源可显式指定（测试用测试图案）。
+pub fn prepare_with(
+    stream_id: u32,
+    width: u16,
+    height: u16,
+    fps: u16,
+    bitrate_kbps: u32,
+    codec: VideoCodec,
+    test_pattern: bool,
+) -> Result<SendPlan, String> {
+    if codec != VideoCodec::H264 {
+        return Err("只支持 H.264".to_string());
+    }
+    if fps == 0 || fps > 120 {
+        return Err("帧率必须在 1..=120".to_string());
+    }
+    let (capturer, mut width, mut height) =
+        make_capturer(width as u32, height as u32, test_pattern)
+            .ok_or_else(|| "当前环境无法采集屏幕".to_string())?;
+    // 实际采集尺寸为准（X11 采集整块桌面），宽高取偶数以满足编码器要求。
+    if !test_pattern {
+        if let Ok((dw, dh)) = meshdesk_input::screen_size() {
+            width = dw;
+            height = dh;
+        }
+    }
+    width &= !1;
+    height &= !1;
+    if width == 0 || height == 0 {
+        return Err("屏幕尺寸无效".to_string());
+    }
+    let settings = EncoderSettings {
+        width,
+        height,
+        fps: fps as u32,
+        bitrate_kbps: bitrate_kbps.max(500),
+        keyframe_interval: fps as u32,
+    };
+    settings.validate().map_err(|err| err.to_string())?;
+    let encoder = H264Encoder::new(settings).map_err(|err| err.to_string())?;
+    Ok(SendPlan {
+        accept: PeerMessage::stream_accept(stream_id, width as u16, height as u16, fps, codec),
+        stream_id,
+        capturer,
+        encoder,
+        settings,
+    })
+}
+
+/// 选择采集源：默认 X11；设 `MESHDESK_STREAM_TESTPATTERN=1` 时用测试图案（开发/CI）。
+fn make_capturer(
+    width: u32,
+    height: u32,
+    test_pattern: bool,
+) -> Option<(Box<dyn Capturer>, u32, u32)> {
+    if test_pattern {
+        return Some((Box::new(TestPattern::new(width, height)), width, height));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(capturer) = meshdesk_media::capture::X11Capturer::new() {
+            return Some((Box::new(capturer), width, height));
+        }
+    }
+    None
+}
+
+/// 采集 → 编码 → 分片写入 QUIC 单向流；按帧率节流，取消时结束流。
+pub async fn run_sender(
+    state: AppState,
+    conn: quinn::Connection,
+    mut plan: SendPlan,
+    mut cancelled: tokio::sync::oneshot::Receiver<()>,
+) {
+    let stream_id = plan.stream_id;
+    let some_interval =
+        std::time::Duration::from_micros(1_000_000 / plan.settings.fps.max(1) as u64);
+    let mut ticker = tokio::time::interval(some_interval);
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let Ok(mut send) = conn.open_uni().await else {
+        warn!(stream_id, "无法打开视频单向流");
+        state.unregister_stream(stream_id);
+        return;
+    };
+    let started = std::time::Instant::now();
+    let mut frame_id: u32 = 0;
+    loop {
+        tokio::select! {
+            _ = ticker.tick() => {
+                let frame = match plan.capturer.capture() {
+                    Ok(frame) => frame,
+                    Err(err) => {
+                        warn!(stream_id, error = %err, "屏幕采集失败，结束串流");
+                        break;
+                    }
+                };
+                if frame.width != plan.settings.width || frame.height != plan.settings.height {
+                    warn!(stream_id, "采集尺寸与编码尺寸不一致，结束串流");
+                    break;
+                }
+                let pts_ms = started.elapsed().as_millis() as u64;
+                let encoded = match plan.encoder.encode(&frame, pts_ms) {
+                    Ok(encoded) => encoded,
+                    Err(err) => {
+                        warn!(stream_id, error = %err, "H.264 编码失败，结束串流");
+                        break;
+                    }
+                };
+                if encoded.skipped || encoded.data.is_empty() {
+                    continue;
+                }
+                frame_id = frame_id.wrapping_add(1);
+                let packets = match fragment_frame(
+                    stream_id,
+                    frame_id,
+                    pts_ms,
+                    encoded.keyframe,
+                    &encoded.data,
+                    DEFAULT_MAX_PAYLOAD,
+                ) {
+                    Ok(packets) => packets,
+                    Err(err) => {
+                        warn!(stream_id, error = %err, "帧分片失败，结束串流");
+                        break;
+                    }
+                };
+                let mut failed = false;
+                for packet in packets {
+                    let mut buf = Vec::with_capacity(4 + packet.len());
+                    buf.extend_from_slice(&(packet.len() as u32).to_be_bytes());
+                    buf.extend_from_slice(&packet);
+                    if send.write_all(&buf).await.is_err() {
+                        failed = true;
+                        break;
+                    }
+                }
+                if failed {
+                    info!(stream_id, "视频流对端已关闭");
+                    state.unregister_stream(stream_id);
+                    return;
+                }
+            }
+            _ = &mut cancelled => {
+                info!(stream_id, "串流被取消");
+                break;
+            }
+        }
+    }
+    send.finish().ok();
+    state.unregister_stream(stream_id);
+}
+
+/// hub 侧：接受对端在 QUIC 连接上打开的视频单向流，逐条解码并发布最新预览帧。
+pub async fn recv_loop(state: AppState, conn: quinn::Connection) {
+    loop {
+        match conn.accept_uni().await {
+            Ok(stream) => {
+                let st = state.clone();
+                tokio::spawn(async move { recv_stream(st, stream).await });
+            }
+            Err(_) => break,
+        }
+    }
+}
+
+/// 读取一条视频流：4 字节长度 + 分片包；重组后 H.264 解码，再转 JPEG 发布。
+async fn recv_stream(state: AppState, mut recv: quinn::RecvStream) {
+    let mut assembler = FrameAssembler::new();
+    let Ok(mut decoder) = H264Decoder::new() else {
+        warn!("初始化解码器失败");
+        return;
+    };
+    loop {
+        let mut len_buf = [0u8; 4];
+        if recv.read_exact(&mut len_buf).await.is_err() {
+            break;
+        }
+        let len = u32::from_be_bytes(len_buf) as usize;
+        if len == 0 || len > 2 * 1024 * 1024 {
+            warn!(len, "视频包长度非法");
+            break;
+        }
+        let mut packet = vec![0u8; len];
+        if recv.read_exact(&mut packet).await.is_err() {
+            break;
+        }
+        let frame = match assembler.push(&packet) {
+            Ok(Some(frame)) => frame,
+            Ok(None) => continue,
+            Err(err) => {
+                warn!(error = %err, "视频分片重组失败");
+                continue;
+            }
+        };
+        match decoder.decode(&frame.data) {
+            Ok(Some(image)) => {
+                if let Some(jpeg) = encode_jpeg(&image, 80) {
+                    state.publish_video(Arc::new(LatestFrame { jpeg }));
+                }
+            }
+            Ok(None) => {}
+            Err(err) => warn!(error = %err, "H.264 解码失败"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::AppState;
+    use meshdesk_core::config::Config;
+    use meshdesk_core::protocol::{DeviceIdentity, Platform, Role};
+    use std::time::Duration;
+
+    fn state(name: &str) -> AppState {
+        let mut config = Config::default();
+        config.id = format!("id-{name}");
+        config.device_name = name.to_string();
+        config.role = Role::Hub;
+        let identity = DeviceIdentity {
+            id: config.id.clone(),
+            name: name.to_string(),
+            platform: Platform::Linux,
+            role: Role::Hub,
+        };
+        AppState::new(config, identity, "token".into())
+    }
+
+    #[tokio::test]
+    async fn test_pattern_stream_reaches_peer_preview() {
+        let sender_state = state("sender");
+        let receiver_state = state("receiver");
+        let server_endpoint =
+            crate::tls::server_endpoint(sender_state.tls(), "127.0.0.1:0".parse().unwrap())
+                .unwrap();
+        let addr = server_endpoint.local_addr().unwrap();
+        let client_endpoint = crate::tls::client_endpoint(receiver_state.tls()).unwrap();
+        let accept =
+            tokio::spawn(async move { server_endpoint.accept().await.unwrap().await.unwrap() });
+        let client_conn = client_endpoint
+            .connect(addr, "meshdesk")
+            .unwrap()
+            .await
+            .unwrap();
+        let server_conn = accept.await.unwrap();
+
+        let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
+        let plan = prepare_with(1, 320, 180, 15, 800, VideoCodec::H264, true).unwrap();
+        let sender_task = tokio::spawn(run_sender(
+            sender_state.clone(),
+            server_conn,
+            plan,
+            cancel_rx,
+        ));
+        let recv_state = receiver_state.clone();
+        let recv_task = tokio::spawn(async move { recv_loop(recv_state, client_conn).await });
+
+        let mut frames = receiver_state.subscribe_video();
+        let frame = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                frames.changed().await.unwrap();
+                if let Some(frame) = frames.borrow().clone() {
+                    return frame;
+                }
+            }
+        })
+        .await
+        .expect("超时未收到预览帧");
+        assert!(frame.jpeg.starts_with(&[0xFF, 0xD8]));
+        let _ = cancel_tx.send(());
+        sender_task.abort();
+        recv_task.abort();
+    }
+}

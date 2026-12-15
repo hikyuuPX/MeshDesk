@@ -13,8 +13,11 @@ MeshDesk 把「软件 KVM（键鼠跨屏）」和「低延迟串流（远程出�
 > 抓取本机键鼠并按布局跨屏切换，目标端用 X11 XTEST 或 Wayland uinput 注入；文本剪贴板在链路上
 > 双向自动同步（约 0.4 秒）；图形客户端可完成设备、配对、接管、切换、布局编辑和剪贴板操作。
 > 对端链路已从明文 TCP 换成 QUIC/TLS 1.3（自签证书 + 配对时记录的 SHA-256 指纹校验），
-> 配对/鉴权/剪贴板/输入全部走加密链路；M3 媒体管线库与 `stream.*` 协议类型已完成，
-> daemon 串流集成、画面显示和 Wayland 采集尚未做。
+> 配对/鉴权/剪贴板/输入全部走加密链路；M3 串流闭环已打通：`POST /api/v1/stream`
+> 请求对端画面，H.264 经 QUIC 单向流传到本机解码，界面「对端画面」窗口通过
+> `/api/v1/video`（WebSocket 二进制 JPEG）显示。当前采集源是 Linux X11 整屏
+> （Wayland 原生会话下 X11 根窗口采集会失败，需要用 Portal/PipeWire，尚未实现）；
+> 开发/自测可用 `MESHDESK_STREAM_TESTPATTERN=1 meshd serve` 以测试图案作为画面源。
 
 ## 目录
 

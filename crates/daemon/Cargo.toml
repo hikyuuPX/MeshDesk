@@ -27,3 +27,5 @@ quinn = "0.11.12"
 rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
 rcgen = "0.14.7"
 sha2 = "0.11.0"
+meshdesk-media = { version = "0.1.0", path = "../media" }
+jpeg-encoder = "0.6.1"

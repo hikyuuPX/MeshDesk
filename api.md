@@ -181,6 +181,25 @@ M1 只同步文本。M2 起，`PUT` 在有活动链路时会把文本顺便推�
 键鼠接管运行中修改布局返回 `409`，需先 `POST /api/v1/capture {"enabled": false}`。
 界面（Flutter）的「编辑布局」对话框就是调用这个端点。
 
+### `POST /api/v1/stream`
+
+请求当前对端开始或停止画面串流。实际视频帧走 QUIC 单向流（`stream.request` /
+`stream.accept` / `stream.reject` / `stream.stop` 控制消息走对端链路控制流），
+解码后的最新帧通过 `GET /api/v1/video` 推送。
+
+```json
+{ "enabled": true, "stream_id": 1, "width": 1920, "height": 1080,
+  "fps": 30, "bitrate_kbps": 8000 }
+```
+
+成功 `200 {"ok": true, "stream_id": 1, "enabled": true}`；没有可用对端链路 `409`。
+停止时只传 `{ "enabled": false }`。
+
+### `GET /api/v1/video`（WebSocket）
+
+需要 `Authorization: Bearer <token>`。每收到一帧对端画面预览，服务端就推送一条
+二进制消息，内容是一张 JPEG；尚未收到帧前不发送。界面用它在「对端画面」窗口显示。
+
 ### `POST /api/v1/shutdown`
 
 请求本机守护进程退出（约 120 ms 后），返回 `{"ok": true}`。界面用它实现

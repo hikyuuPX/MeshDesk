@@ -1,5 +1,6 @@
 //! 共享运行时状态。
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -8,7 +9,7 @@ use std::time::Instant;
 use meshdesk_core::config::{Config, ScreenRect};
 use meshdesk_core::protocol::{DeviceIdentity, InputEvent, PeerMessage};
 use meshdesk_input::{Clipboard, InputError, InputSink};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::hub::Hub;
 use crate::pairing::Pairing;
@@ -48,6 +49,10 @@ struct Inner {
     /// 最近一次已知的剪贴板文本（本地写入、远端写入或轮询到），
     /// 用于避免把刚收到的内容再推回去形成回环。
     clipboard_last: Mutex<Option<String>>,
+    /// 对端传来的最新一帧 JPEG 预览；本地界面通过 `/api/v1/video` 订阅。
+    video: watch::Sender<Option<Arc<crate::video::LatestFrame>>>,
+    /// 正在发送的视频流取消句柄（stream_id → 取消信号）。
+    stream_cancel: Mutex<HashMap<u32, oneshot::Sender<()>>>,
 }
 
 struct PeerLink {
@@ -151,6 +156,8 @@ impl AppState {
                 peer_link: Mutex::new(None),
                 next_link_id: AtomicU64::new(1),
                 clipboard_last: Mutex::new(None),
+                video: watch::channel(None).0,
+                stream_cancel: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -299,6 +306,33 @@ impl AppState {
             }
             _ => Ok(None),
         }
+    }
+
+    /// 发布一帧新的对端画面预览，唤醒所有视频订阅者。
+    pub fn publish_video(&self, frame: Arc<crate::video::LatestFrame>) {
+        self.inner.video.send_replace(Some(frame));
+    }
+
+    /// 订阅对端画面预览；收到 `None` 表示尚未收到任何帧。
+    pub fn subscribe_video(&self) -> watch::Receiver<Option<Arc<crate::video::LatestFrame>>> {
+        self.inner.video.subscribe()
+    }
+
+    /// 登记一路视频发送流并取得取消信号；同名流会替换旧句柄。
+    pub fn register_stream(&self, stream_id: u32) -> oneshot::Receiver<()> {
+        let (tx, rx) = oneshot::channel();
+        lock_plain(&self.inner.stream_cancel).insert(stream_id, tx);
+        rx
+    }
+
+    pub fn cancel_stream(&self, stream_id: u32) {
+        if let Some(tx) = lock_plain(&self.inner.stream_cancel).remove(&stream_id) {
+            let _ = tx.send(());
+        }
+    }
+
+    pub fn unregister_stream(&self, stream_id: u32) {
+        lock_plain(&self.inner.stream_cancel).remove(&stream_id);
     }
 
     /// 启动时把当前剪贴板记为已知值，避免守护进程一启动就推送旧内容。

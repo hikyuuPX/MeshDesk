@@ -186,6 +186,13 @@ pub async fn connect(state: &AppState, peer_id: &str) -> Result<String> {
         other => bail!("意外的握手响应：{}", other.kind()),
     }
 
+    // 接受对端在连接上打开的视频单向流，解码后发布为本地预览帧。
+    let video_state = state.clone();
+    let video_conn = conn.clone();
+    tokio::spawn(async move {
+        crate::video::recv_loop(video_state, video_conn).await;
+    });
+
     let (tx, mut rx) = mpsc::channel::<PeerMessage>(256);
     let link_id = state.attach_peer_link(tx.clone());
     let writer_state = state.clone();
@@ -220,6 +227,21 @@ pub async fn connect(state: &AppState, peer_id: &str) -> Result<String> {
         loop {
             match read_message(&mut recv).await {
                 Ok(PeerMessage::Pong { .. }) => {}
+                Ok(PeerMessage::StreamAccept {
+                    stream_id,
+                    width,
+                    height,
+                    fps,
+                    codec,
+                    ..
+                }) => {
+                    info!(stream_id, width, height, fps, ?codec, "对端接受串流请求");
+                }
+                Ok(PeerMessage::StreamReject {
+                    stream_id, reason, ..
+                }) => {
+                    warn!(stream_id, %reason, "对端拒绝串流请求");
+                }
                 Ok(PeerMessage::Clipboard { text, .. }) => {
                     if let Err(err) = reader_state.clipboard_apply_remote(&text) {
                         warn!(error = %err, "写入本地剪贴板失败");

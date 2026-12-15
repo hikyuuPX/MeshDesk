@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'api.dart';
 import 'daemon.dart';
 import 'layout_editor.dart';
+import 'stream_viewer.dart';
 
 /// 主界面：守护进程状态、键鼠接管、设备与配对、布局、剪贴板。
 class HomePage extends StatefulWidget {
@@ -410,6 +411,22 @@ class _HomePageState extends State<HomePage> {
                       () => _api!.switchTo(target),
                       '输入已切到 ${target == 'local' ? '本机' : _nameOf(target)}',
                     ),
+                  ),
+                  const SizedBox(height: 12),
+                  _StreamCard(
+                    hasSession: status.activeSession != null,
+                    busy: _busy,
+                    onOpen: () async {
+                      final api = _api;
+                      if (api == null) {
+                        return;
+                      }
+                      await Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => StreamViewerPage(api: api),
+                        ),
+                      );
+                    },
                   ),
                   const SizedBox(height: 12),
                   _DevicesCard(
@@ -1209,6 +1226,53 @@ class _ClipboardCard extends StatelessWidget {
                   label: const Text('写入并同步'),
                 ),
               ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _StreamCard extends StatelessWidget {
+  const _StreamCard({
+    required this.hasSession,
+    required this.busy,
+    required this.onOpen,
+  });
+
+  final bool hasSession;
+  final bool busy;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          children: [
+            Icon(Icons.monitor, color: theme.colorScheme.primary),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('对端画面', style: theme.textTheme.titleMedium),
+                  const SizedBox(height: 4),
+                  Text(
+                    hasSession ? '通过加密链路查看当前连接设备的桌面画面' : '先在下方连接一台已配对设备',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            FilledButton.tonal(
+              key: const ValueKey('open-stream'),
+              onPressed: hasSession && !busy ? onOpen : null,
+              child: const Text('查看画面'),
             ),
           ],
         ),
