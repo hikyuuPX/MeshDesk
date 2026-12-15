@@ -1,0 +1,71 @@
+/* MeshDesk · 柔和立体（Soft 3D）
+   用户指定风格：同色底、凸起/凹陷柔光阴影；颜色、字号、圆角、阴影只从这里取。 */
+:root {
+  /* 颜色 */
+  --color-bg: #E9EDF2;
+  --color-surface: #E9EDF2;
+  --color-surface-2: #E1E6EC;
+  --color-text: #2D3440;
+  --color-muted: #556072;
+  --color-line: #D3D9E1;
+  --color-line-subtle: #D3D9E1;
+  --color-primary: #3E5BD8;
+  --color-primary-ink: #FFFFFF;
+  --color-primary-text: #2B3FA8; /* 浅底上的主色文字，对比度 ≥ 4.5:1 */
+  --color-primary-soft: color-mix(in srgb, var(--color-primary) 14%, transparent);
+  --color-accent: #22A06B;
+  --color-success: #22A06B;
+  --color-warning: #B7791F;
+  --color-danger: #C0454F;
+  --color-danger-soft: color-mix(in srgb, var(--color-danger) 12%, transparent);
+  --color-screen: #2D3440;
+
+  /* 字体 */
+  --font-display: "SF Pro Rounded", "PingFang SC", "HarmonyOS Sans SC", system-ui, sans-serif;
+  --font-sans: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  /* 字号 */
+  --text-xs: 11px;
+  --text-sm: 13px;
+  --text-md: 15px;
+  --text-lg: 17px;
+  --text-xl: 22px;
+  --text-2xl: 28px;
+
+  /* 间距 */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 32px;
+
+  /* 圆角 */
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 18px;
+  --radius-xl: 24px;
+  --radius-full: 999px;
+
+  /* 阴影：凸起 6/6/14，凹陷反相；亮暗严格按用户给的色值 */
+  --shadow-raised: 6px 6px 14px #C8CED6, -6px -6px 14px #FFFFFF;
+  --shadow-raised-sm: 4px 4px 10px #C8CED6, -4px -4px 10px #FFFFFF;
+  --shadow-inset: inset 6px 6px 14px #C8CED6, inset -6px -6px 14px #FFFFFF;
+  --shadow-inset-sm: inset 3px 3px 7px #C8CED6, inset -3px -3px 7px #FFFFFF;
+  --shadow-pressed: inset 4px 4px 10px #BCC4CE, inset -4px -4px 10px #FFFFFF;
+  --shadow-primary: 0 4px 10px color-mix(in srgb, var(--color-primary) 30%, transparent);
+
+  /* 动效 */
+  --dur-fast: 120ms;
+  --dur: 200ms;
+  --dur-sheet: 320ms;
+  --ease: cubic-bezier(.22, 1, .36, 1);
+  --ease-sheet: cubic-bezier(.32, .72, 0, 1);
+  --ease-spring: cubic-bezier(.34, 1.4, .64, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --dur-fast: 0ms; --dur: 0ms; --dur-sheet: 0ms; }
+}

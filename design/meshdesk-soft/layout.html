@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="dsh-design" content="desktop windows 420x760">
+<title>布局 · MeshDesk</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="window">
+  <div class="titlebar">
+    <span class="brand"><span class="brand-mark"><svg class="icon"><use href="icons.svg#ic-tabler-mouse-outline"></use></svg></span>MeshDesk</span>
+    <span class="titlebar-spacer"></span>
+  </div>
+
+  <div class="content">
+    <div class="head">
+      <div>
+        <h1>屏幕布局</h1>
+        <div class="sub"><span class="dot"></span>3 块屏幕 · 2 台电脑</div>
+      </div>
+      <div class="head-actions">
+        <button class="icon-btn" aria-label="立即刷新"><svg class="icon"><use href="icons.svg#ic-tabler-refresh-outline"></use></svg></button>
+      </div>
+    </div>
+
+    <section class="card">
+      <div class="card-head">
+        <svg class="icon"><use href="icons.svg#ic-tabler-layout-grid-outline"></use></svg>
+        <h2 class="card-title">位置示意</h2>
+        <span class="small">6400×1440</span>
+      </div>
+      <div class="map" style="height:112px">
+        <div class="screen local" style="left:10px;top:24px;width:146px;height:82px">本机</div>
+        <div class="screen local" style="left:156px;top:46px;width:110px;height:60px">本机</div>
+        <div class="screen" style="left:266px;top:46px;width:110px;height:60px">owen</div>
+      </div>
+      <div class="legend">
+        <span><i class="swatch local"></i>本机 2560×1440</span>
+        <span><i class="swatch local"></i>本机 1920×1080</span>
+        <span><i class="swatch"></i>owen 1920×1080</span>
+      </div>
+    </section>
+
+    <section class="card card-tight">
+      <div class="card-head">
+        <svg class="icon"><use href="icons.svg#ic-tabler-device-desktop-outline"></use></svg>
+        <h2 class="card-title">屏幕列表</h2>
+      </div>
+      <div class="device compact">
+        <div class="device-ico"><svg class="icon"><use href="icons.svg#ic-tabler-device-desktop-outline"></use></svg></div>
+        <div class="device-body">
+          <div class="device-name">本机 · 主屏</div>
+          <div class="device-meta">(0, 0) · 2560×1440</div>
+        </div>
+      </div>
+      <div class="device compact">
+        <div class="device-ico"><svg class="icon"><use href="icons.svg#ic-tabler-device-desktop-outline"></use></svg></div>
+        <div class="device-body">
+          <div class="device-name">本机 · 副屏</div>
+          <div class="device-meta">(2560, 360) · 1920×1080</div>
+        </div>
+      </div>
+      <div class="device compact">
+        <div class="device-ico"><svg class="icon"><use href="icons.svg#ic-tabler-device-desktop-outline"></use></svg></div>
+        <div class="device-body">
+          <div class="device-name">owen</div>
+          <div class="device-meta">(4480, 360) · 1920×1080</div>
+        </div>
+      </div>
+    </section>
+
+    <button class="btn btn-primary btn-block"><svg class="icon"><use href="icons.svg#ic-tabler-pencil-outline"></use></svg>编辑布局</button>
+  </div>
+
+  <nav class="tabbar" aria-label="主导航">
+    <a href="home.html"><svg class="icon"><use href="icons.svg#ic-tabler-mouse-outline"></use></svg>接管</a>
+    <a href="devices.html"><svg class="icon"><use href="icons.svg#ic-tabler-router-outline"></use></svg>设备</a>
+    <a href="stream.html"><svg class="icon"><use href="icons.svg#ic-tabler-device-desktop-outline"></use></svg>画面</a>
+    <a class="on" href="layout.html"><svg class="icon"><use href="icons.svg#ic-tabler-layout-grid-outline"></use></svg>布局</a>
+    <a href="clipboard.html"><svg class="icon"><use href="icons.svg#ic-tabler-clipboard-outline"></use></svg>剪贴板</a>
+  </nav>
+</div>
+</body>
+</html>

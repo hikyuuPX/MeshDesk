@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="dsh-design" content="desktop windows 420x760">
+<title>剪贴板 · MeshDesk</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="window">
+  <div class="titlebar">
+    <span class="brand"><span class="brand-mark"><svg class="icon"><use href="icons.svg#ic-tabler-mouse-outline"></use></svg></span>MeshDesk</span>
+    <span class="titlebar-spacer"></span>
+  </div>
+
+  <div class="content">
+    <div class="head">
+      <div>
+        <h1>剪贴板</h1>
+        <div class="sub"><span class="dot"></span>自动同步已开启 · 约 0.4 秒送达对端</div>
+      </div>
+    </div>
+
+    <section class="card">
+      <div class="card-head">
+        <svg class="icon"><use href="icons.svg#ic-tabler-clipboard-outline"></use></svg>
+        <h2 class="card-title">文本内容</h2>
+        <span class="tag primary">与 owen 同步</span>
+      </div>
+      <textarea class="textarea" aria-label="剪贴板文本">常用命令：cargo test --workspace</textarea>
+      <p class="small">复制文本后会自动同步到当前连接的对端；也可以在下面手动写入并推送。</p>
+      <div class="tag-row" style="gap:8px">
+        <button class="btn btn-secondary btn-sm"><svg class="icon"><use href="icons.svg#ic-tabler-download-outline"></use></svg>读取本机</button>
+        <button class="btn btn-primary btn-sm"><svg class="icon"><use href="icons.svg#ic-tabler-upload-outline"></use></svg>写入并同步</button>
+      </div>
+    </section>
+
+    <section class="card card-tight">
+      <div class="card-head">
+        <svg class="icon"><use href="icons.svg#ic-tabler-link-outline"></use></svg>
+        <h2 class="card-title">同步状态</h2>
+      </div>
+      <div class="stats" style="grid-template-columns:1fr 1fr">
+        <div class="stat"><span class="k">方向</span><span class="v">双向</span></div>
+        <div class="stat"><span class="k">最近同步</span><span class="v">刚刚</span></div>
+      </div>
+      <p class="small">仅在当前会话内同步，断开设备后自动停止。</p>
+    </section>
+  </div>
+
+  <nav class="tabbar" aria-label="主导航">
+    <a href="home.html"><svg class="icon"><use href="icons.svg#ic-tabler-mouse-outline"></use></svg>接管</a>
+    <a href="devices.html"><svg class="icon"><use href="icons.svg#ic-tabler-router-outline"></use></svg>设备</a>
+    <a href="stream.html"><svg class="icon"><use href="icons.svg#ic-tabler-device-desktop-outline"></use></svg>画面</a>
+    <a href="layout.html"><svg class="icon"><use href="icons.svg#ic-tabler-layout-grid-outline"></use></svg>布局</a>
+    <a class="on" href="clipboard.html"><svg class="icon"><use href="icons.svg#ic-tabler-clipboard-outline"></use></svg>剪贴板</a>
+  </nav>
+</div>
+</body>
+</html>

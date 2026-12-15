@@ -1,8 +1,58 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:window_manager/window_manager.dart';
 
 import 'home_page.dart';
+import 'theme.dart';
+import 'tray.dart';
 
-void main() => runApp(const MeshDeskApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await windowManager.ensureInitialized();
+
+  final tray = MeshTray(
+    onShow: () async {
+      await windowManager.show();
+      await windowManager.focus();
+    },
+    onQuit: () async {
+      await windowManager.destroy();
+      exit(0);
+    },
+  );
+  await tray.start();
+
+  const options = WindowOptions(
+    size: Size(420, 760),
+    minimumSize: Size(380, 620),
+    center: true,
+    title: 'MeshDesk',
+    backgroundColor: MeshColors.bg,
+    skipTaskbar: false,
+  );
+  await windowManager.waitUntilReadyToShow(options, () async {
+    await windowManager.show();
+    await windowManager.focus();
+  });
+  await windowManager.setPreventClose(true);
+  windowManager.addListener(_WindowListener(tray));
+
+  runApp(const MeshDeskApp());
+}
+
+class _WindowListener with WindowListener {
+  _WindowListener(this.tray);
+
+  final MeshTray tray;
+
+  @override
+  void onWindowClose() {
+    // 关闭窗口时隐藏到托盘，进程与后台服务继续运行；从托盘菜单退出。
+    unawaited(windowManager.hide());
+  }
+}
 
 class MeshDeskApp extends StatelessWidget {
   const MeshDeskApp({super.key});
@@ -12,10 +62,7 @@ class MeshDeskApp extends StatelessWidget {
     return MaterialApp(
       title: 'MeshDesk',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF3D6DF2)),
-        useMaterial3: true,
-      ),
+      theme: buildMeshTheme(),
       home: const HomePage(),
     );
   }

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import 'api.dart';
 import 'stream_params.dart';
+import 'theme.dart';
 
 /// 对端画面查看器：进入时请求串流，退出时停止；通过本地 WebSocket 接收 JPEG 帧。
 /// 运行中可通过工具栏的“参数”按钮调整分辨率/帧率/码率并重新开始串流。
@@ -14,10 +15,12 @@ class StreamViewerPage extends StatefulWidget {
     super.key,
     required this.api,
     this.params = const StreamParams(),
+    this.peerName = '对端',
   });
 
   final MeshDeskApi api;
   final StreamParams params;
+  final String peerName;
 
   @override
   State<StreamViewerPage> createState() => _StreamViewerPageState();
@@ -149,6 +152,10 @@ class _StreamViewerPageState extends State<StreamViewerPage> {
         return StatefulBuilder(
           builder: (context, setDialogState) {
             return AlertDialog(
+              backgroundColor: MeshColors.surface,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
+              ),
               title: const Text('串流参数'),
               content: SizedBox(
                 width: 360,
@@ -158,14 +165,16 @@ class _StreamViewerPageState extends State<StreamViewerPage> {
                 ),
               ),
               actions: [
-                TextButton(
+                SoftSecondaryButton(
+                  label: '取消',
+                  small: true,
                   onPressed: () => Navigator.of(dialogContext).pop(),
-                  child: const Text('取消'),
                 ),
-                FilledButton(
+                SoftPrimaryButton(
                   key: const ValueKey('apply-stream-params'),
+                  label: '应用',
+                  small: true,
                   onPressed: () => Navigator.of(dialogContext).pop(pending),
-                  child: const Text('应用'),
                 ),
               ],
             );
@@ -239,48 +248,139 @@ class _StreamViewerPageState extends State<StreamViewerPage> {
     final theme = Theme.of(context);
     final frame = _frame;
     final error = _error;
+    final size = (_frameWidth != null && _frameHeight != null)
+        ? '$_frameWidth×$_frameHeight'
+        : '对端桌面';
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('对端画面'),
-        actions: [
-          IconButton(
-            key: const ValueKey('stream-params'),
-            tooltip: '串流参数',
-            onPressed: _openParamsDialog,
-            icon: const Icon(Icons.tune),
-          ),
-        ],
-      ),
-      body: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          children: [
-            Expanded(
-              child: Center(
-                child: error != null
-                    ? Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.error_outline,
-                              size: 48, color: theme.colorScheme.error),
-                          const SizedBox(height: 12),
-                          Text(error, textAlign: TextAlign.center),
-                        ],
-                      )
-                    : frame == null
-                        ? const CircularProgressIndicator()
-                        : Image.memory(
-                            frame,
-                            gaplessPlayback: true,
-                            fit: BoxFit.contain,
-                          ),
+      backgroundColor: MeshColors.bg,
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  SoftIconButton(
+                    icon: Icons.arrow_back_rounded,
+                    tooltip: '返回',
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text('对端画面', style: theme.textTheme.titleLarge),
+                  ),
+                  SoftIconButton(
+                    key: const ValueKey('stream-params'),
+                    icon: Icons.tune_rounded,
+                    tooltip: '串流参数',
+                    onPressed: _openParamsDialog,
+                  ),
+                ],
               ),
-            ),
-            const SizedBox(height: 8),
-            Text(_statusText, style: theme.textTheme.bodySmall),
-            const SizedBox(height: 2),
-            Text(_info, style: theme.textTheme.bodySmall),
-          ],
+              const SizedBox(height: 14),
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(18),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: MeshColors.screen,
+                      borderRadius: BorderRadius.circular(18),
+                      boxShadow: MeshShadow.raised,
+                    ),
+                    child: Stack(
+                      children: [
+                        Positioned.fill(
+                          child: error != null
+                              ? Center(
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(24),
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(
+                                          Icons.error_outline_rounded,
+                                          size: 48,
+                                          color: Color(0xFF7F8BA0),
+                                        ),
+                                        const SizedBox(height: 12),
+                                        Text(
+                                          error,
+                                          textAlign: TextAlign.center,
+                                          style: theme.textTheme.bodyMedium
+                                              ?.copyWith(
+                                                color: const Color(0xFFD6DCE6),
+                                              ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                )
+                              : frame == null
+                              ? Center(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(
+                                        Icons.desktop_windows_outlined,
+                                        size: 44,
+                                        color: Color(0xFF7F8BA0),
+                                      ),
+                                      const SizedBox(height: 10),
+                                      Text(
+                                        '等待第一帧...',
+                                        style: theme.textTheme.bodyMedium
+                                            ?.copyWith(
+                                              color: const Color(0xFF9AA6B8),
+                                            ),
+                                      ),
+                                    ],
+                                  ),
+                                )
+                              : Image.memory(
+                                  frame,
+                                  gaplessPlayback: true,
+                                  fit: BoxFit.contain,
+                                ),
+                        ),
+                        Positioned(
+                          left: 12,
+                          top: 12,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0x99232934),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              '${widget.peerName} · $size',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: const Color(0xFFEDF0F5),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                _statusText,
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall,
+              ),
+              const SizedBox(height: 2),
+              Text(
+                _info,
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall,
+              ),
+            ],
+          ),
         ),
       ),
     );

@@ -124,6 +124,13 @@ hub 侧的输入循环：`evdev` 独占指针 → 相对位移累加到虚拟坐
   查找并拉起同包内的 `meshd serve`（`scripts/package-linux.sh` 把 `meshd` 放进 Flutter bundle），
   用户不需要在终端开关服务；界面还提供「停止本机服务」。布局在 `app/lib/layout_editor.dart`
   中编辑并通过 `PUT /api/v1/layout` 保存，`meshd` 写回 `config.toml` 并立即生效。
+- 界面风格：`app/lib/theme.dart` 定义柔和拟态（soft neumorphism）令牌与 `Soft*` 组件，
+  与 `design/meshdesk-soft/tokens.css` 的 CSS 变量一一对应（背景 `#E9EDF2`、主色 `#3E5BD8`、
+  凸起/凹槽阴影、圆角 14–24）。底部 `SoftTabBar` 五个标签页切换接管/设备/画面/布局/剪贴板。
+- 托盘与小窗口：`app/lib/tray.dart` 用纯 Dart `dbus` 注册 `org.meshdesk.Tray`
+  （StatusNotifierItem + com.canonical.dbusmenu，菜单项「显示 MeshDesk」「退出」），
+  `app/lib/main.dart` 用 `window_manager` 设置 420×760 窗口并在关闭时隐藏到托盘；
+  不依赖 libayatana-appindicator 原生库。GNOME 需要 AppIndicator 扩展才能显示图标。
 
 ## 平台矩阵
 
@@ -132,7 +139,7 @@ hub 侧的输入循环：`evdev` 独占指针 → 相对位移累加到虚拟坐
 | 输入注入 | uinput/XTest | SendInput | 受限 | CGEvent |
 | 屏幕采集 | X11 SHM / PipeWire | DXGI Desktop Duplication | PipeWire | ScreenCaptureKit |
 | 虚拟显示 | Xvfb / DRM lease | IddCx 驱动 | 不适用 | — |
-| 托盘 | libayatana-appindicator | 原生 | 同 X11 | — |
+| 托盘 | DBus StatusNotifierItem（Dart 实现，GNOME 需 AppIndicator 扩展） | 原生 | 同 X11 | — |
 
 M1 已落地 Linux X11 的输入注入（XTEST）与文本剪贴板（`arboard`）。
 限制：Wayland 会话下只对 XWayland 客户端生效；`input.key` 目前用 X11 keysym 名，

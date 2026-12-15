@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="dsh-design" content="desktop windows 420x760">
+<title>接管 · MeshDesk</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="window">
+  <div class="titlebar">
+    <span class="brand"><span class="brand-mark"><svg class="icon"><use href="icons.svg#ic-tabler-mouse-outline"></use></svg></span>MeshDesk</span>
+    <span class="titlebar-spacer"></span>
+  </div>
+
+  <div class="content">
+    <div class="head">
+      <div>
+        <h1>owen</h1>
+        <div class="sub"><span class="dot"></span>在线 · uinput 后端 · 已配对 1 台</div>
+      </div>
+      <div class="head-actions">
+        <button class="icon-btn" aria-label="立即刷新"><svg class="icon"><use href="icons.svg#ic-tabler-refresh-outline"></use></svg></button>
+        <button class="icon-btn" aria-label="停止本机服务"><svg class="icon"><use href="icons.svg#ic-tabler-power-outline"></use></svg></button>
+      </div>
+    </div>
+
+    <section class="card">
+      <div class="card-head">
+        <svg class="icon"><use href="icons.svg#ic-tabler-mouse-outline"></use></svg>
+        <h2 class="card-title">键鼠接管</h2>
+        <span class="tag"><span class="dot"></span>运行中</span>
+      </div>
+      <p class="small">物理键鼠已被独占，指针移到屏幕边缘会自动跨屏到布局里的对端；键盘跟随指针所在屏幕。</p>
+      <button class="btn btn-primary btn-block"><svg class="icon"><use href="icons.svg#ic-tabler-player-stop-outline"></use></svg>停止接管</button>
+      <div class="segmented" role="tablist" aria-label="切换输入目标">
+        <button class="on">本机</button>
+        <button>owen</button>
+      </div>
+      <p class="small">设备 9 台 · 位置 (960, 540) · 当前在本机</p>
+    </section>
+
+    <section class="card card-tight">
+      <div class="card-head">
+        <svg class="icon"><use href="icons.svg#ic-tabler-layout-grid-outline"></use></svg>
+        <h2 class="card-title">屏幕布局</h2>
+        <a class="link" href="layout.html"><svg class="icon"><use href="icons.svg#ic-tabler-pencil-outline"></use></svg>编辑</a>
+      </div>
+      <div class="map">
+        <div class="screen local" style="left:8px;top:22px;width:133px;height:75px">本机</div>
+        <div class="screen local" style="left:141px;top:41px;width:100px;height:56px">本机</div>
+        <div class="screen" style="left:241px;top:41px;width:100px;height:56px">owen</div>
+      </div>
+      <div class="legend">
+        <span><i class="swatch local"></i>本机 2560×1440 / 1920×1080</span>
+        <span><i class="swatch"></i>owen 1920×1080</span>
+      </div>
+    </section>
+
+    <div class="stats">
+      <div class="stat"><span class="k">在线设备</span><span class="v">2</span></div>
+      <div class="stat"><span class="k">当前会话</span><span class="v">owen</span></div>
+      <div class="stat"><span class="k">剪贴板</span><span class="v">同步中</span></div>
+    </div>
+  </div>
+
+  <nav class="tabbar" aria-label="主导航">
+    <a class="on" href="home.html"><svg class="icon"><use href="icons.svg#ic-tabler-mouse-outline"></use></svg>接管</a>
+    <a href="devices.html"><svg class="icon"><use href="icons.svg#ic-tabler-router-outline"></use></svg>设备</a>
+    <a href="stream.html"><svg class="icon"><use href="icons.svg#ic-tabler-device-desktop-outline"></use></svg>画面</a>
+    <a href="layout.html"><svg class="icon"><use href="icons.svg#ic-tabler-layout-grid-outline"></use></svg>布局</a>
+    <a href="clipboard.html"><svg class="icon"><use href="icons.svg#ic-tabler-clipboard-outline"></use></svg>剪贴板</a>
+  </nav>
+</div>
+</body>
+</html>

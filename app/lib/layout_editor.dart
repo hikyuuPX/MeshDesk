@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'api.dart';
+import 'theme.dart';
 
 /// 屏幕布局编辑器：用像素矩形描述每台设备（可多块屏）的相对位置。
 class LayoutEditorDialog extends StatefulWidget {
@@ -184,66 +185,107 @@ class _LayoutEditorDialogState extends State<LayoutEditorDialog> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final dialogWidth = (MediaQuery.sizeOf(context).width - 96).clamp(280.0, 560.0);
-    return AlertDialog(
-      title: const Text('编辑屏幕布局'),
-      content: SizedBox(
+    final dialogWidth = (MediaQuery.sizeOf(context).width - 64).clamp(300.0, 520.0);
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.all(16),
+      child: Container(
         width: dialogWidth,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: 460),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
+        padding: const EdgeInsets.all(18),
+        decoration: BoxDecoration(
+          color: MeshColors.bg,
+          borderRadius: BorderRadius.circular(20),
+          boxShadow: MeshShadow.raisedLg,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
               children: [
-                Text(
-                  '用像素坐标描述每台机器屏幕的位置：鼠标移到一块屏的边缘，就会进入相邻的那块屏。支持同一台机器多块屏。',
-                  style: theme.textTheme.bodySmall,
+                Expanded(
+                  child: Text('编辑屏幕布局', style: theme.textTheme.titleLarge),
                 ),
-                const SizedBox(height: 12),
-                if (_drafts.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    child: Text(
-                      '还没有屏幕，点下面的「添加屏幕」开始。',
-                      style: theme.textTheme.bodySmall,
-                    ),
-                  )
-                else
-                  for (var i = 0; i < _drafts.length; i++) _buildRow(context, i),
-                if (_error != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4, bottom: 4),
-                    child: Text(
-                      _error!,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.error,
-                      ),
-                    ),
-                  ),
-                const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  key: const ValueKey('layout-add'),
-                  onPressed: _addRect,
-                  icon: const Icon(Icons.add),
-                  label: const Text('添加屏幕'),
+                SoftIconButton(
+                  icon: Icons.close_rounded,
+                  tooltip: '关闭',
+                  size: 34,
+                  onPressed: () => Navigator.of(context).pop(),
                 ),
               ],
             ),
-          ),
+            const SizedBox(height: 10),
+            Text(
+              '用像素坐标描述每台机器屏幕的位置：鼠标移到一块屏的边缘，就会进入相邻的那块屏。支持同一台机器多块屏。',
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 400),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (_drafts.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        child: Text(
+                          '还没有屏幕，点下面的「添加屏幕」开始。',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      )
+                    else
+                      for (var i = 0; i < _drafts.length; i++)
+                        _buildRow(context, i),
+                    if (_error != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4, bottom: 4),
+                        child: Text(
+                          _error!,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: MeshColors.danger,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    const SizedBox(height: 8),
+                    SoftSecondaryButton(
+                      key: const ValueKey('layout-add'),
+                      label: '添加屏幕',
+                      icon: Icons.add_rounded,
+                      small: true,
+                      height: 38,
+                      onPressed: _addRect,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  child: SoftSecondaryButton(
+                    label: '取消',
+                    height: 42,
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: SoftPrimaryButton(
+                    key: const ValueKey('layout-save'),
+                    label: '保存布局',
+                    height: 42,
+                    onPressed: _save,
+                  ),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('取消'),
-        ),
-        FilledButton(
-          key: const ValueKey('layout-save'),
-          onPressed: _save,
-          child: const Text('保存布局'),
-        ),
-      ],
     );
   }
 
@@ -253,48 +295,53 @@ class _LayoutEditorDialogState extends State<LayoutEditorDialog> {
     final selected = options.any((option) => option.key == draft.deviceId)
         ? draft.deviceId
         : options.first.key;
-    return Card(
-      margin: const EdgeInsets.only(bottom: 8),
-      child: Padding(
-        padding: const EdgeInsets.all(12),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: SoftInset(
+        padding: const EdgeInsets.fromLTRB(12, 8, 4, 10),
+        radius: 16,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
                 Expanded(
-                  child: DropdownButtonFormField<String>(
-                    key: ObjectKey(draft),
-                    initialValue: selected,
-                    isExpanded: true,
-                    decoration: const InputDecoration(
-                      labelText: '设备',
-                      border: OutlineInputBorder(),
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<String>(
+                      key: ObjectKey(draft),
+                      value: selected,
+                      isExpanded: true,
                       isDense: true,
+                      style: Theme.of(context).textTheme.titleSmall,
+                      iconEnabledColor: MeshColors.muted,
+                      items: [
+                        for (final option in options)
+                          DropdownMenuItem(
+                            value: option.key,
+                            child: Text(
+                              option.value,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                      onChanged: (value) {
+                        if (value != null) {
+                          setState(() => draft.deviceId = value);
+                        }
+                      },
                     ),
-                    items: [
-                      for (final option in options)
-                        DropdownMenuItem(
-                          value: option.key,
-                          child: Text(option.value, overflow: TextOverflow.ellipsis),
-                        ),
-                    ],
-                    onChanged: (value) {
-                      if (value != null) {
-                        setState(() => draft.deviceId = value);
-                      }
-                    },
                   ),
                 ),
-                IconButton(
+                SoftIconButton(
                   key: ValueKey('layout-delete-$index'),
+                  icon: Icons.delete_outline_rounded,
                   tooltip: '删除这块屏',
+                  size: 34,
                   onPressed: () => _remove(index),
-                  icon: const Icon(Icons.delete_outline),
                 ),
               ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 4),
             Row(
               children: [
                 _NumField(
@@ -349,11 +396,8 @@ class _NumField extends StatelessWidget {
           inputFormatters: [
             FilteringTextInputFormatter.allow(RegExp(r'^-?\d*')),
           ],
-          decoration: InputDecoration(
-            labelText: label,
-            border: const OutlineInputBorder(),
-            isDense: true,
-          ),
+          style: Theme.of(context).textTheme.titleSmall,
+          decoration: softInputDecoration(labelText: label),
         ),
       ),
     );

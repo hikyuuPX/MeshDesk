@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="dsh-design" content="desktop windows 420x760">
+<title>设备 · MeshDesk</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="window">
+  <div class="titlebar">
+    <span class="brand"><span class="brand-mark"><svg class="icon"><use href="icons.svg#ic-tabler-mouse-outline"></use></svg></span>MeshDesk</span>
+    <span class="titlebar-spacer"></span>
+  </div>
+
+  <div class="content">
+    <div class="head">
+      <div>
+        <h1>设备</h1>
+        <div class="sub"><span class="dot"></span>局域网中发现 2 台 · 1 台已连接</div>
+      </div>
+      <div class="head-actions">
+        <button class="icon-btn" aria-label="立即刷新"><svg class="icon"><use href="icons.svg#ic-tabler-refresh-outline"></use></svg></button>
+      </div>
+    </div>
+
+    <section class="card card-tight">
+      <div class="card-head">
+        <svg class="icon"><use href="icons.svg#ic-tabler-device-desktop-outline"></use></svg>
+        <h2 class="card-title">同一局域网</h2>
+        <span class="small">2 台</span>
+      </div>
+
+      <div class="device">
+        <div class="device-ico"><svg class="icon"><use href="icons.svg#ic-tabler-device-desktop-outline"></use></svg></div>
+        <div class="device-body">
+          <div class="device-name">owen <span class="dot"></span></div>
+          <div class="device-meta">linux · hub · 192.168.2.39</div>
+          <div class="tag-row">
+            <span class="tag"><span class="dot"></span>在线</span>
+            <span class="tag primary">已配对</span>
+            <span class="tag primary">当前会话</span>
+          </div>
+        </div>
+        <button class="btn btn-secondary btn-sm">断开</button>
+      </div>
+
+      <div class="device">
+        <div class="device-ico"><svg class="icon"><use href="icons.svg#ic-tabler-device-desktop-outline"></use></svg></div>
+        <div class="device-body">
+          <div class="device-name">owen-laptap</div>
+          <div class="device-meta">linux · hub · 192.168.2.20</div>
+          <div class="tag-row">
+            <span class="tag"><span class="dot off"></span>离线</span>
+            <span class="tag primary">已配对</span>
+          </div>
+        </div>
+        <button class="btn btn-primary btn-sm">连接</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <svg class="icon"><use href="icons.svg#ic-tabler-link-outline"></use></svg>
+        <h2 class="card-title">让别的设备配对到本机</h2>
+      </div>
+      <p class="small">在另一台设备的「设备」页点「配对」，输入下面这个 6 位码即可建立信任。</p>
+      <div class="code-box">
+        <span class="code">482 915</span>
+        <span class="small">剩余 58 秒有效</span>
+      </div>
+      <button class="btn btn-secondary btn-block"><svg class="icon"><use href="icons.svg#ic-tabler-refresh-outline"></use></svg>重新生成配对码</button>
+    </section>
+  </div>
+
+  <nav class="tabbar" aria-label="主导航">
+    <a href="home.html"><svg class="icon"><use href="icons.svg#ic-tabler-mouse-outline"></use></svg>接管</a>
+    <a class="on" href="devices.html"><svg class="icon"><use href="icons.svg#ic-tabler-router-outline"></use></svg>设备</a>
+    <a href="stream.html"><svg class="icon"><use href="icons.svg#ic-tabler-device-desktop-outline"></use></svg>画面</a>
+    <a href="layout.html"><svg class="icon"><use href="icons.svg#ic-tabler-layout-grid-outline"></use></svg>布局</a>
+    <a href="clipboard.html"><svg class="icon"><use href="icons.svg#ic-tabler-clipboard-outline"></use></svg>剪贴板</a>
+  </nav>
+</div>
+</body>
+</html>

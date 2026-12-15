@@ -41,14 +41,23 @@ void main() {
     await _pumpHome(tester, api);
 
     expect(find.text('键鼠接管'), findsOneWidget);
-    expect(find.text('设备 (2)'), findsOneWidget);
+    expect(find.textContaining('uinput 后端'), findsOneWidget);
+    expect(find.byKey(const ValueKey('tab-1')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('tab-1')));
+    await tester.pumpAndSettle();
+    expect(find.text('同一局域网'), findsOneWidget);
     expect(find.text('PC-B'), findsWidgets);
     expect(find.text('PC-C'), findsWidgets);
-    expect(find.text('123456'), findsOneWidget);
+    expect(find.text('123 456'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('tab-3')));
+    await tester.pumpAndSettle();
     expect(find.text('屏幕布局'), findsOneWidget);
-    expect(find.text('剪贴板'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('tab-4')));
+    await tester.pumpAndSettle();
     expect(find.text('hello from test'), findsOneWidget);
-    expect(find.textContaining('后端 uinput'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -56,6 +65,8 @@ void main() {
     final client = FakeClient();
     final api = fakeApi(client);
     await _pumpHome(tester, api);
+    await tester.tap(find.byKey(const ValueKey('tab-3')));
+    await tester.pumpAndSettle();
 
     await tester.tap(find.byKey(const ValueKey('layout-edit')));
     await tester.pumpAndSettle();
@@ -76,6 +87,8 @@ void main() {
   testWidgets('布局编辑器拒绝重叠屏幕', (tester) async {
     final api = fakeApi();
     await _pumpHome(tester, api);
+    await tester.tap(find.byKey(const ValueKey('tab-3')));
+    await tester.pumpAndSettle();
 
     await tester.tap(find.byKey(const ValueKey('layout-edit')));
     await tester.pumpAndSettle();

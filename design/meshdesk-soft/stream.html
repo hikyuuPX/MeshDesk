@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="dsh-design" content="desktop windows 420x760">
+<title>画面 · MeshDesk</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="window">
+  <div class="titlebar">
+    <span class="brand"><span class="brand-mark"><svg class="icon"><use href="icons.svg#ic-tabler-mouse-outline"></use></svg></span>MeshDesk</span>
+    <span class="titlebar-spacer"></span>
+  </div>
+
+  <div class="content">
+    <div class="head">
+      <div>
+        <h1>对端画面</h1>
+        <div class="sub"><span class="dot"></span>加密链路已连接 · owen</div>
+      </div>
+    </div>
+
+    <section class="card">
+      <div class="card-head">
+        <svg class="icon"><use href="icons.svg#ic-tabler-adjustments-outline"></use></svg>
+        <h2 class="card-title">串流参数</h2>
+        <span class="small">3 项</span>
+      </div>
+      <div class="fields">
+        <div class="field">
+          <span class="label">分辨率</span>
+          <span class="value">原始<svg class="icon"><use href="icons.svg#ic-tabler-chevron-down-outline"></use></svg></span>
+        </div>
+        <div class="field">
+          <span class="label">帧率</span>
+          <span class="value">30 fps<svg class="icon"><use href="icons.svg#ic-tabler-chevron-down-outline"></use></svg></span>
+        </div>
+        <div class="field">
+          <span class="label">码率</span>
+          <span class="value">8 Mbps<svg class="icon"><use href="icons.svg#ic-tabler-chevron-down-outline"></use></svg></span>
+        </div>
+      </div>
+      <p class="small">原始 · 30 fps · 8 Mbps</p>
+    </section>
+
+    <section class="card card-tight">
+      <div class="card-head">
+        <svg class="icon"><use href="icons.svg#ic-tabler-device-desktop-outline"></use></svg>
+        <h2 class="card-title">预览</h2>
+        <span class="small">1920×1080</span>
+      </div>
+      <div class="preview">
+        <svg class="icon"><use href="icons.svg#ic-tabler-device-desktop-outline"></use></svg>
+        <span class="screen-note">点击下方按钮开始查看对端桌面</span>
+      </div>
+      <a class="btn btn-primary btn-block" href="viewer.html" style="text-decoration:none"><svg class="icon"><use href="icons.svg#ic-tabler-player-play-outline"></use></svg>查看画面</a>
+    </section>
+
+    <p class="small">画面通过本地 WebSocket 送达到界面，经由 QUIC 加密链路从对端取得。</p>
+  </div>
+
+  <nav class="tabbar" aria-label="主导航">
+    <a href="home.html"><svg class="icon"><use href="icons.svg#ic-tabler-mouse-outline"></use></svg>接管</a>
+    <a href="devices.html"><svg class="icon"><use href="icons.svg#ic-tabler-router-outline"></use></svg>设备</a>
+    <a class="on" href="stream.html"><svg class="icon"><use href="icons.svg#ic-tabler-device-desktop-outline"></use></svg>画面</a>
+    <a href="layout.html"><svg class="icon"><use href="icons.svg#ic-tabler-layout-grid-outline"></use></svg>布局</a>
+    <a href="clipboard.html"><svg class="icon"><use href="icons.svg#ic-tabler-clipboard-outline"></use></svg>剪贴板</a>
+  </nav>
+</div>
+</body>
+</html>

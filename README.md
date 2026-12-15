@@ -88,6 +88,11 @@ cd app && flutter run -d linux
   查看画面时可在工具栏「参数」里修改并重启串流
 - 剪贴板读取与手动写入
 - 「停止本机服务」按钮（离线后可再点「启动本机服务」），不需要命令行管理进程
+- 界面采用柔和拟态风格（设计令牌见 `design/meshdesk-soft/tokens.css`），底部 5 个标签页：
+  接管 / 设备 / 画面 / 布局 / 剪贴板
+- 启动后驻留系统托盘：关闭窗口只隐藏到托盘（键鼠接管、剪贴板同步、串流继续运行），
+  托盘菜单可「显示 MeshDesk」或「退出」；托盘通过纯 Dart DBus StatusNotifierItem 实现，
+  GNOME 需启用 AppIndicator 扩展
 
 ```bash
 cd app
@@ -101,6 +106,9 @@ flutter run -d linux      # 开发运行
 界面默认连接 `http://127.0.0.1:47800`，配置目录 `~/.config/meshdesk/`；可用环境变量
 `MESHD_BIN` 指定 `meshd` 路径、`MESHDESK_STATE_DIR` 覆盖配置目录。界面不参与数据路径，
 守护进程未运行或 token 缺失时会显示离线提示，并提供「启动本机服务」按钮。
+
+窗口默认 420×760 小窗口（最小 380×620），由 `window_manager` 控制；关闭按钮被拦截为
+隐藏到托盘，真正退出请用托盘菜单的「退出」。
 
 ![主界面](app/screenshots/home_narrow.png)
 
