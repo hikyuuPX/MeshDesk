@@ -95,13 +95,8 @@ pub struct PointerStep {
 pub enum Routed {
     /// 注回本机。
     Local(InputEvent),
-    /// 发给对端。`warp` 是刚跨屏时对端指针该落的本地坐标：
-    /// 两端布局坐标不同，只发相对增量会让对端光标从它上次的位置开始走。
-    Remote {
-        peer: String,
-        event: InputEvent,
-        warp: Option<(f64, f64)>,
-    },
+    /// 发给对端。指针事件一律是绝对坐标，已换算成对端桌面内的本地坐标。
+    Remote { peer: String, event: InputEvent },
 }
 
 /// 虚拟屏路由（纯逻辑，可单测）。
@@ -165,6 +160,21 @@ impl Router {
     /// 告诉路由器注入后端是否有绝对定位能力；没有时本机事件按相对增量下发。
     pub fn set_absolute_pointer(&mut self, absolute: bool) {
         self.absolute_pointer = absolute;
+    }
+
+    /// 某台设备所有屏幕的包围盒左上角（共享布局坐标）。
+    fn device_origin(&self, device_id: &str) -> (f64, f64) {
+        let mut min_x = f64::INFINITY;
+        let mut min_y = f64::INFINITY;
+        for screen in self.screens.iter().filter(|screen| screen.id == device_id) {
+            min_x = min_x.min(screen.x);
+            min_y = min_y.min(screen.y);
+        }
+        if min_x.is_finite() && min_y.is_finite() {
+            (min_x, min_y)
+        } else {
+            (0.0, 0.0)
+        }
     }
 
     pub fn position(&self) -> (f64, f64) {
@@ -287,11 +297,12 @@ impl Router {
                 let step = self.step(*dx, *dy);
                 match &step.target {
                     Target::Local => {
-                        // uinput 只能相对移动：下发夹取后的真实增量，而不是绝对坐标。
                         let event = if self.absolute_pointer {
+                            // 绝对注入需要本机桌面内的像素坐标，而不是共享布局坐标。
+                            let origin = self.device_origin(&self.self_id);
                             InputEvent::Pointer {
-                                dx: step.position.0,
-                                dy: step.position.1,
+                                dx: step.position.0 - origin.0,
+                                dy: step.position.1 - origin.1,
                                 absolute: true,
                             }
                         } else {
@@ -304,24 +315,15 @@ impl Router {
                         Routed::Local(event)
                     }
                     Target::Remote(peer) => {
-                        let warp = if step.switched {
-                            self.screens
-                                .iter()
-                                .find(|screen| &screen.id == peer)
-                                .map(|screen| {
-                                    (step.position.0 - screen.x, step.position.1 - screen.y)
-                                })
-                        } else {
-                            None
-                        };
+                        // 对端也收绝对坐标（相对增量会累积漂移）：按对端桌面原点换算。
+                        let origin = self.device_origin(peer);
                         Routed::Remote {
                             peer: peer.clone(),
                             event: InputEvent::Pointer {
-                                dx: *dx,
-                                dy: *dy,
-                                absolute: false,
+                                dx: step.position.0 - origin.0,
+                                dy: step.position.1 - origin.1,
+                                absolute: true,
                             },
-                            warp,
                         }
                     }
                 }
@@ -330,7 +332,6 @@ impl Router {
                 Some(peer) => Routed::Remote {
                     peer: peer.clone(),
                     event: other.clone(),
-                    warp: None,
                 },
                 None => Routed::Local(other.clone()),
             },
@@ -421,7 +422,7 @@ mod tests {
     }
 
     #[test]
-    fn pointer_on_peer_screen_forwards_relative() {
+    fn pointer_on_peer_screen_forwards_absolute_local() {
         let mut router = Router::new(&layout(), "self", None, Some((1925.0, 300.0)));
         // 先在右屏上移动一下，active 才会是 peer。
         let _ = router.route(&InputEvent::Pointer {
@@ -435,11 +436,12 @@ mod tests {
             absolute: false,
         });
         match routed {
-            Routed::Remote { peer, event, .. } => {
+            Routed::Remote { peer, event } => {
                 assert_eq!(peer, "peer");
+                // 虚拟坐标 (1930, 299) 减去对端原点 (1920, 0)。
                 assert!(matches!(
                     event,
-                    InputEvent::Pointer { dx, dy, absolute } if dx == 3.0 && dy == -2.0 && !absolute
+                    InputEvent::Pointer { dx, dy, absolute } if dx == 10.0 && dy == 299.0 && absolute
                 ));
             }
             other => panic!("意外路由：{other:?}"),
@@ -465,7 +467,7 @@ mod tests {
     }
 
     #[test]
-    fn switching_to_peer_sends_absolute_warp() {
+    fn switching_to_peer_sends_absolute_local_pointer() {
         let mut router = Router::new(&layout(), "self", None, Some((1919.0, 500.0)));
         let routed = router.route(&InputEvent::Pointer {
             dx: 5.0,
@@ -473,12 +475,11 @@ mod tests {
             absolute: false,
         });
         match routed {
-            Routed::Remote { warp, event, .. } => {
-                // 1904/1924 落在对端屏内：本地坐标 = 虚拟坐标 - 对端原点。
-                assert_eq!(warp, Some((4.0, 500.0)));
+            Routed::Remote { event, .. } => {
+                // 虚拟坐标 1924/500 落在对端屏内：本地坐标 = 虚拟坐标 - 对端原点。
                 assert!(matches!(
                     event,
-                    InputEvent::Pointer { dx, dy, absolute } if dx == 5.0 && dy == 0.0 && !absolute
+                    InputEvent::Pointer { dx, dy, absolute } if dx == 4.0 && dy == 500.0 && absolute
                 ));
             }
             other => panic!("意外路由：{other:?}"),
@@ -486,7 +487,7 @@ mod tests {
     }
 
     #[test]
-    fn moving_within_peer_screen_has_no_warp() {
+    fn moving_within_peer_screen_sends_absolute_local_pointer() {
         let mut router = Router::new(&layout(), "self", None, Some((2000.0, 500.0)));
         let routed = router.route(&InputEvent::Pointer {
             dx: 2.0,
@@ -494,7 +495,10 @@ mod tests {
             absolute: false,
         });
         match routed {
-            Routed::Remote { warp, .. } => assert_eq!(warp, None),
+            Routed::Remote { event, .. } => assert!(matches!(
+                event,
+                InputEvent::Pointer { dx, dy, absolute } if dx == 82.0 && dy == 500.0 && absolute
+            )),
             other => panic!("意外路由：{other:?}"),
         }
     }
@@ -569,10 +573,13 @@ mod tests {
             absolute: false,
         });
         match routed {
-            Routed::Remote { peer, warp, .. } => {
+            Routed::Remote { peer, event } => {
                 assert_eq!(peer, "peer");
-                // 一步 50px 直接跨进对端 48px 处，warp 用虚拟坐标减去对端原点。
-                assert_eq!(warp, Some((48.0, 500.0)));
+                // 一步 50px 直接跨进对端 48px 处：绝对坐标 = 虚拟坐标减去对端原点。
+                assert!(matches!(
+                    event,
+                    InputEvent::Pointer { dx, dy, absolute } if dx == 48.0 && dy == 500.0 && absolute
+                ));
             }
             other => panic!("意外路由：{other:?}"),
         }
@@ -692,11 +699,20 @@ impl AppState {
         }
         #[cfg(target_os = "linux")]
         {
-            let (size, start) = local_pointer_context();
-            // XTEST 能绝对定位；uinput 合成设备只能相对移动，本机事件要按增量下发。
-            let absolute = self.input_backend() == "x11-xtest";
-            let start = if absolute {
-                start
+            let (size, _cursor) = local_pointer_context();
+            // XTEST 和 uinput 绝对设备都能直接把光标放到坐标上，本机事件按绝对坐标下发；
+            // 这样 Wayland 的指针加速不会让 Router 的虚拟坐标与实际光标漂移。
+            let absolute = matches!(self.input_backend(), "x11-xtest" | "uinput");
+            let home = homing_point(&self.config().layout, &self.identity().id);
+            if absolute {
+                let origin = layout_origin(&self.config().layout, &self.identity().id);
+                let local = (home.0 - origin.0, home.1 - origin.1);
+                let _ = self.apply_input(&InputEvent::Pointer {
+                    dx: local.0,
+                    dy: local.1,
+                    absolute: true,
+                });
+                info!("绝对注入后端：光标归位到本机首屏中心");
             } else {
                 // 相对后端拿不到真实光标坐标，但把光标推到桌面左上角就"归零"了：
                 // 光标的钳制边界就是 (0,0)，于是之后靠增量累加就能准确判断越界。
@@ -705,13 +721,16 @@ impl AppState {
                     dy: -1.0e6,
                     absolute: false,
                 });
-                Some((0.0, 0.0))
-            };
+                let _ = self.apply_input(&InputEvent::Pointer {
+                    dx: home.0,
+                    dy: home.1,
+                    absolute: false,
+                });
+                info!("相对注入后端：光标归位（先归零到左上角，再移到本机屏中心）");
+            }
+            let start = Some(home);
             let mut router = Router::new(&self.config().layout, &self.identity().id, size, start);
             router.set_absolute_pointer(absolute);
-            if !absolute {
-                info!("相对注入后端：已把光标归零到左上角，越界判断基于增量累加");
-            }
             debug!(
                 screens = router.screens().len(),
                 position = ?router.position(),
@@ -792,7 +811,7 @@ async fn dispatch(state: &AppState, event: InputEvent) {
                 warn!(error = %err, "注回本机失败");
             }
         }
-        Routed::Remote { peer, event, warp } => {
+        Routed::Remote { peer, event } => {
             if !state.can_retry_peer(&peer) {
                 return;
             }
@@ -801,18 +820,37 @@ async fn dispatch(state: &AppState, event: InputEvent) {
                 warn!(%peer, error = %err, "切换对端失败，2 秒内不再重试");
                 return;
             }
-            if let Some((x, y)) = warp {
-                let _ = state.sessions().send(InputEvent::Pointer {
-                    dx: x,
-                    dy: y,
-                    absolute: true,
-                });
-            }
             if let Err(err) = state.sessions().send(event) {
                 state.note_peer_failure(&peer);
                 warn!(%peer, error = %err, "转发输入失败");
             }
         }
+    }
+}
+
+/// 相对后端的初始落点：布局里本机第一块屏的中心。
+/// 注入前指针已被推到桌面左上角 (0,0)，再相对移动 (c.x, c.y) 就恰好落在中心。
+fn homing_point(layout: &[ScreenRect], self_id: &str) -> (f64, f64) {
+    layout
+        .iter()
+        .find(|rect| rect.device_id == self_id)
+        .map(Screen::from_config)
+        .map(|screen| screen.center())
+        .unwrap_or((0.0, 0.0))
+}
+
+/// 布局里某台设备所有屏幕的包围盒左上角。
+fn layout_origin(layout: &[ScreenRect], self_id: &str) -> (f64, f64) {
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    for rect in layout.iter().filter(|rect| rect.device_id == self_id) {
+        min_x = min_x.min(f64::from(rect.x));
+        min_y = min_y.min(f64::from(rect.y));
+    }
+    if min_x.is_finite() && min_y.is_finite() {
+        (min_x, min_y)
+    } else {
+        (0.0, 0.0)
     }
 }
 

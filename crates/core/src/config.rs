@@ -96,6 +96,24 @@ impl Config {
     }
 }
 
+/// 某台设备在共享布局里所有屏幕的包围盒，返回桌面像素宽高。
+/// 绝对注入坐标按这个包围盒归一化；布局里没有这台设备时返回 `None`。
+pub fn device_desktop_size(layout: &[ScreenRect], device_id: &str) -> Option<(u32, u32)> {
+    let mut min_x = i32::MAX;
+    let mut min_y = i32::MAX;
+    let mut max_x = i32::MIN;
+    let mut max_y = i32::MIN;
+    let mut found = false;
+    for rect in layout.iter().filter(|rect| rect.device_id == device_id) {
+        found = true;
+        min_x = min_x.min(rect.x);
+        min_y = min_y.min(rect.y);
+        max_x = max_x.max(rect.x + rect.width as i32);
+        max_y = max_y.max(rect.y + rect.height as i32);
+    }
+    found.then(|| ((max_x - min_x) as u32, (max_y - min_y) as u32))
+}
+
 /// 尽力取主机名；取不到时用固定值，避免依赖额外 crate。
 fn hostname() -> String {
     if let Ok(name) = std::fs::read_to_string("/proc/sys/kernel/hostname") {

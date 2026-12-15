@@ -83,6 +83,13 @@ impl AppState {
         clipboard: Box<dyn Clipboard>,
         peers: PeerStore,
     ) -> Self {
+        // 绝对注入后端需要本机桌面像素尺寸来归一化坐标：优先用共享布局里
+        // 本机所有屏幕的包围盒，其次问 X11，最后退回 1920x1080。
+        let mut input = input;
+        let size = meshdesk_core::config::device_desktop_size(&config.layout, &config.id)
+            .or_else(|| meshdesk_input::screen_size().ok())
+            .unwrap_or((1920, 1080));
+        input.set_screen_size(size.0, size.1);
         let input_backend = input.backend();
         let hub = Hub::new(&identity.id);
         Self {

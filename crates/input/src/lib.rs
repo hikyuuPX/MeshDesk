@@ -44,6 +44,8 @@ pub trait InputSink: Send {
     fn apply(&mut self, event: &InputEvent) -> Result<(), InputError>;
     /// 后端标识，写进 `/api/v1/status` 方便排查。
     fn backend(&self) -> &'static str;
+    /// 本机桌面像素尺寸；需要把绝对坐标归一到设备轴范围的后端才会用到。
+    fn set_screen_size(&mut self, _width: u32, _height: u32) {}
 }
 
 /// 本机剪贴板（M1 只支持文本）。
