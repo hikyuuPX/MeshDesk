@@ -26,6 +26,8 @@ pub struct PeerRecord {
     pub link_port: u16,
     /// 配对后得到的共享密钥；未配对为 `None`。
     pub secret: Option<String>,
+    /// 配对时记录的 TLS 证书 SHA-256 指纹（旧记录可能为 `None`，首次连接时补记）。
+    pub fingerprint: Option<String>,
     pub last_seen: Option<Instant>,
 }
 
@@ -58,6 +60,8 @@ struct StoredPeer {
     address: Option<String>,
     link_port: u16,
     secret: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fingerprint: Option<String>,
 }
 
 /// 线程安全的对端表。`path` 为 `None` 时只在内存里（测试与无配置目录场景）。
@@ -89,6 +93,7 @@ impl PeerStore {
                         address: peer.address,
                         link_port: peer.link_port,
                         secret: Some(peer.secret),
+                        fingerprint: peer.fingerprint,
                         last_seen: None,
                     })
                     .collect(),
@@ -126,6 +131,7 @@ impl PeerStore {
             address: Some(address),
             link_port: beacon.link_port,
             secret: None,
+            fingerprint: None,
             last_seen: Some(Instant::now()),
         });
     }
@@ -137,6 +143,7 @@ impl PeerStore {
         address: Option<String>,
         link_port: u16,
         secret: Option<String>,
+        fingerprint: Option<String>,
     ) {
         {
             let mut peers = lock(&self.inner);
@@ -154,6 +161,9 @@ impl PeerStore {
                     if secret.is_some() {
                         peer.secret = secret;
                     }
+                    if fingerprint.is_some() {
+                        peer.fingerprint = fingerprint;
+                    }
                     peer.last_seen = Some(Instant::now());
                 }
                 None => peers.push(PeerRecord {
@@ -164,6 +174,7 @@ impl PeerStore {
                     address,
                     link_port,
                     secret,
+                    fingerprint,
                     last_seen: Some(Instant::now()),
                 }),
             }
@@ -183,6 +194,26 @@ impl PeerStore {
 
     pub fn find(&self, id: &str) -> Option<PeerRecord> {
         lock(&self.inner).iter().find(|peer| peer.id == id).cloned()
+    }
+
+    /// 记录证书指纹（首次连接 TOFU 补记）。
+    pub fn set_fingerprint(&self, id: &str, fingerprint: String) {
+        {
+            let mut peers = lock(&self.inner);
+            if let Some(peer) = peers.iter_mut().find(|peer| peer.id == id) {
+                peer.fingerprint = Some(fingerprint);
+            }
+        }
+        if let Err(err) = self.flush() {
+            tracing::warn!(error = %err, "保存对端表失败");
+        }
+    }
+
+    pub fn fingerprint_for(&self, id: &str) -> Option<String> {
+        lock(&self.inner)
+            .iter()
+            .find(|peer| peer.id == id)
+            .and_then(|peer| peer.fingerprint.clone())
     }
 
     pub fn secret_for(&self, id: &str) -> Option<String> {
@@ -222,6 +253,7 @@ impl PeerStore {
                     address: peer.address.clone(),
                     link_port: peer.link_port,
                     secret: peer.secret.clone()?,
+                    fingerprint: peer.fingerprint.clone(),
                 })
             })
             .collect();
@@ -270,7 +302,7 @@ mod tests {
         let store = PeerStore::in_memory();
         store.observe(&beacon("a"), "192.168.1.5".parse().unwrap());
         let device = beacon("a").device;
-        store.remember(&device, None, 0, Some("s3cret".into()));
+        store.remember(&device, None, 0, Some("s3cret".into()), None);
         store.observe(&beacon("a"), "192.168.1.9".parse().unwrap());
         assert_eq!(store.secret_for("a").as_deref(), Some("s3cret"));
         assert_eq!(

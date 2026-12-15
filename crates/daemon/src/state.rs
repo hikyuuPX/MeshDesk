@@ -30,6 +30,8 @@ struct Inner {
     /// config.toml 的位置；测试用的内存状态为 None（不落盘）。
     config_path: Option<PathBuf>,
     identity: DeviceIdentity,
+    /// 本机 QUIC/TLS 身份（自签证书、私钥、指纹）。
+    tls: crate::tls::Identity,
     token: String,
     started_at: Instant,
     input: Mutex<Box<dyn InputSink>>,
@@ -118,6 +120,17 @@ impl AppState {
         input.set_screen_size(size.0, size.1);
         let input_backend = input.backend();
         let hub = Hub::new(&identity.id);
+        // 持久化状态使用状态目录下的稳定身份；内存/测试状态用临时身份。
+        let tls = match config_path.as_ref().and_then(|path| path.parent()) {
+            Some(dir) => match crate::tls::load_or_create(dir) {
+                Ok(identity) => identity,
+                Err(err) => {
+                    tracing::warn!(error = %err, "加载 TLS 身份失败，使用临时身份");
+                    crate::tls::ephemeral()
+                }
+            },
+            None => crate::tls::ephemeral(),
+        };
         Self {
             inner: Arc::new(Inner {
                 config,
@@ -125,6 +138,7 @@ impl AppState {
                 desktop_size: Mutex::new(size),
                 config_path,
                 identity,
+                tls,
                 token,
                 started_at: Instant::now(),
                 input: Mutex::new(input),
@@ -202,6 +216,10 @@ impl AppState {
 
     pub fn identity(&self) -> &DeviceIdentity {
         &self.inner.identity
+    }
+
+    pub fn tls(&self) -> &crate::tls::Identity {
+        &self.inner.tls
     }
 
     pub fn token(&self) -> &str {

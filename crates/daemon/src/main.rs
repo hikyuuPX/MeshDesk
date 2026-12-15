@@ -11,6 +11,7 @@ mod pairing;
 mod peers;
 mod session;
 mod state;
+mod tls;
 mod util;
 
 use std::path::Path;

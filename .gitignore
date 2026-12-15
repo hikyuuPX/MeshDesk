@@ -19,3 +19,5 @@ app/.packages
 # 本地产物
 /dist/
 *.tmp
+
+.cargo/

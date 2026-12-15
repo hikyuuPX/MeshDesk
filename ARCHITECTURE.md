@@ -41,9 +41,10 @@ daemon 只做运行时探测与降级：`DISPLAY` 存在就装配 X11 后端，�
 - **数据面**：QUIC（`quinn`）点对点直连。输入走不可靠 datagram；视频走单向流；
   剪贴板走带确认的小消息。
 
-M2 先落地一条**可用但朴素**的数据通路：TCP + 长度前缀 JSON（`crates/daemon/src/link.rs`），
-单连接、单会话。选它的理由是先把“发现 → 配对 → 鉴权 → 远端注入”整条链路打通并在真机上验证，
-QUIC 换进来时只替换 `link.rs` 与 `session.rs` 两层，协议消息形状不变。
+M3 起链路改为 **QUIC（quinn + rustls，ALPN `meshdesk/1`）**：TLS 1.3 自签证书，
+应用层用配对时记录的 SHA-256 指纹校验（首次连接 TOFU 补记）。控制帧（配对、鉴权、输入、
+剪贴板、stream.*）仍是长度前缀 JSON，走一条双向流；实现在 `crates/daemon/src/tls.rs`、
+`link_server.rs` 与 `session.rs`，`link.rs` 的帧编解码保持不变。
 
 ## 发现与配对（M2）
 
@@ -58,7 +59,7 @@ QUIC 换进来时只替换 `link.rs` 与 `session.rs` 两层，协议消息形�
    `auth.ok` 之后同一连接上跑 `input` / `clipboard` / `ping`。任一方向断开即销毁会话。
 
 安全边界：未配对设备只能看到广播，无法建立链路；密钥只在本机文件里，不上网。
-M2 的明文 TCP 只适合可信局域网，QUIC + TLS 在 M3 换入。
+链路走 QUIC/TLS 1.3，证书指纹在配对时记录，之后指纹不匹配直接拒绝。
 
 原则：**UI 进程永不进入数据路径**。串流画面若嵌入 Flutter，只接受外部纹理句柄，
 不做像素拷回。
@@ -143,7 +144,7 @@ M3 换成与布局无关的物理键位码。
 | --- | --- | --- |
 | M0 | 文档、协议、骨架、CI | 当前 |
 | M1 | Linux X11 输入注入 + 文本剪贴板 | `crates/input`（本机侧） |
-| M2 | 局域网发现、配对、链路、远端注入 | `daemon/{discovery,pairing,link,session}.rs` |
+| M2 | 局域网发现、配对、链路、远端注入（M3 起链路换 QUIC/TLS） | `daemon/{discovery,pairing,link,session,tls,link_server}.rs` |
 | M2.5 | Windows 输入注入 | `crates/input/src/windows.rs` |
 | M3 | 1080p60 串流 | `crates/media`（媒体管线已完成）+ QUIC/daemon/UI（进行中） |
 | M4 | 4K120、虚拟显示驱动 | `driver/iddcx` |
@@ -158,4 +159,4 @@ M3 换成与布局无关的物理键位码。
 4. **GPL 污染**：只抄协议与思路，不拷代码；CI 用 `cargo-deny` 拦截。
 5. **配对暴力破解**：6 位码只有 100 万种，M2 没有尝试限速，同一网段内可被在线枚举。
    下一版给 `pair.request` 加按源 IP 的滑动窗口限速与失败次数上限。
-6. **明文链路**：M2 的 TCP 链路不加密，只应在可信局域网使用；QUIC + TLS 1.3 在 M3 换入。
+6. **自签证书信任**：TLS 层接受自签证书，信任完全依赖应用层指纹比对；首次连接（旧记录无指纹）按 TOFU 补记。
