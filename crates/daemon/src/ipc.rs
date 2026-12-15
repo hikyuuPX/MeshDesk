@@ -8,8 +8,9 @@ use axum::{
     },
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, post, put},
 };
+use meshdesk_core::config::ScreenRect;
 use meshdesk_core::protocol::{DaemonEvent, EVENT_SCHEMA, InputEvent};
 use meshdesk_input::InputError;
 use serde_json::{Value, json};
@@ -30,6 +31,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/capture", post(capture))
         .route("/api/v1/switch", post(switch))
         .route("/api/v1/config", get(get_config))
+        .route("/api/v1/layout", put(set_layout))
+        .route("/api/v1/shutdown", post(shutdown))
         .route("/api/v1/events", get(events))
         .route("/api/v1/inject", post(inject))
         .route("/api/v1/clipboard", get(clipboard_get).put(clipboard_set))
@@ -55,6 +58,7 @@ async fn status(headers: HeaderMap, State(st): State<AppState>) -> Result<Json<V
         "paired_peers": st.peers().paired_len(),
         "active_session": st.sessions().active_peer(),
         "input_backend": st.input_backend(),
+        "desktop_size": [st.desktop_size().0, st.desktop_size().1],
         "capture": st.hub().status_json(),
     })))
 }
@@ -259,8 +263,38 @@ async fn get_config(
     State(st): State<AppState>,
 ) -> Result<Json<Value>, ApiError> {
     auth(&headers, &st)?;
-    let config = st.config();
+    let mut config = st.config().clone();
+    config.layout = st.layout();
     Ok(Json(json!(config)))
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct LayoutBody {
+    layout: Vec<ScreenRect>,
+}
+
+/// 修改共享屏幕布局并写回 config.toml；接管运行中不允许改，避免路由用到旧布局。
+async fn set_layout(
+    headers: HeaderMap,
+    State(st): State<AppState>,
+    Json(body): Json<LayoutBody>,
+) -> Result<Json<Value>, ApiError> {
+    auth(&headers, &st)?;
+    if st.hub().is_running() {
+        return Err(ApiError::Conflict("请先停止键鼠接管再修改布局".to_string()));
+    }
+    let layout = st.set_layout(body.layout).map_err(ApiError::BadRequest)?;
+    Ok(Json(json!({ "layout": layout, "desktop_size": [st.desktop_size().0, st.desktop_size().1] })))
+}
+
+/// 停止本机守护进程：先回包，再退出进程，让桌面界面可以自己管理服务生命周期。
+async fn shutdown(headers: HeaderMap, State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
+    auth(&headers, &st)?;
+    tokio::spawn(async {
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        std::process::exit(0);
+    });
+    Ok(Json(json!({ "ok": true })))
 }
 
 async fn events(headers: HeaderMap, State(st): State<AppState>, ws: WebSocketUpgrade) -> Response {

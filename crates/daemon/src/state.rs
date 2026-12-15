@@ -1,10 +1,11 @@
 //! 共享运行时状态。
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
-use meshdesk_core::config::Config;
+use meshdesk_core::config::{Config, ScreenRect};
 use meshdesk_core::protocol::{DeviceIdentity, InputEvent, PeerMessage};
 use meshdesk_input::{Clipboard, InputError, InputSink};
 use tokio::sync::mpsc;
@@ -22,6 +23,12 @@ pub struct AppState {
 
 struct Inner {
     config: Config,
+    /// 当前生效的屏幕布局；运行期可通过本地 API 修改，并写回 config.toml。
+    layout: Mutex<Vec<ScreenRect>>,
+    /// 本机桌面像素尺寸（本机所有屏幕的包围盒），绝对注入后端用它归一化坐标。
+    desktop_size: Mutex<(u32, u32)>,
+    /// config.toml 的位置；测试用的内存状态为 None（不落盘）。
+    config_path: Option<PathBuf>,
     identity: DeviceIdentity,
     token: String,
     started_at: Instant,
@@ -57,6 +64,7 @@ impl AppState {
             Box::new(meshdesk_input::NullInputSink::default()),
             Box::new(meshdesk_input::MemoryClipboard::default()),
             PeerStore::in_memory(),
+            None,
         )
     }
 
@@ -69,6 +77,7 @@ impl AppState {
             Box::new(meshdesk_input::NullInputSink::default()),
             Box::new(meshdesk_input::MemoryClipboard::default()),
             default_peer_store(),
+            default_config_path(),
         )
     }
 
@@ -86,6 +95,7 @@ impl AppState {
             input,
             clipboard,
             default_peer_store(),
+            default_config_path(),
         )
     }
 
@@ -96,11 +106,13 @@ impl AppState {
         input: Box<dyn InputSink>,
         clipboard: Box<dyn Clipboard>,
         peers: PeerStore,
+        config_path: Option<PathBuf>,
     ) -> Self {
         // 绝对注入后端需要本机桌面像素尺寸来归一化坐标：优先用共享布局里
         // 本机所有屏幕的包围盒，其次问 X11，最后退回 1920x1080。
         let mut input = input;
-        let size = meshdesk_core::config::device_desktop_size(&config.layout, &config.id)
+        let layout = config.layout.clone();
+        let size = meshdesk_core::config::device_desktop_size(&layout, &config.id)
             .or_else(|| meshdesk_input::screen_size().ok())
             .unwrap_or((1920, 1080));
         input.set_screen_size(size.0, size.1);
@@ -109,6 +121,9 @@ impl AppState {
         Self {
             inner: Arc::new(Inner {
                 config,
+                layout: Mutex::new(layout),
+                desktop_size: Mutex::new(size),
+                config_path,
                 identity,
                 token,
                 started_at: Instant::now(),
@@ -155,6 +170,34 @@ impl AppState {
 
     pub fn config(&self) -> &Config {
         &self.inner.config
+    }
+
+    /// 当前生效的屏幕布局（可被本地 API 修改）。
+    pub fn layout(&self) -> Vec<ScreenRect> {
+        lock_plain(&self.inner.layout).clone()
+    }
+
+    /// 本机桌面像素尺寸（本机所有屏幕的包围盒）。
+    pub fn desktop_size(&self) -> (u32, u32) {
+        *lock_plain(&self.inner.desktop_size)
+    }
+
+    /// 校验并应用新布局；有配置文件路径时写回 config.toml。
+    pub fn set_layout(&self, layout: Vec<ScreenRect>) -> Result<Vec<ScreenRect>, String> {
+        validate_layout(&layout)?;
+        let size = meshdesk_core::config::device_desktop_size(&layout, &self.inner.identity.id)
+            .or_else(|| meshdesk_input::screen_size().ok())
+            .unwrap_or((1920, 1080));
+        if let Some(path) = &self.inner.config_path {
+            let mut config = self.inner.config.clone();
+            config.layout = layout.clone();
+            let raw = config.to_toml().map_err(|err| err.to_string())?;
+            crate::util::write_private(path, raw.as_bytes()).map_err(|err| err.to_string())?;
+        }
+        lock(&self.inner.input).set_screen_size(size.0, size.1);
+        *lock_plain(&self.inner.desktop_size) = size;
+        *lock_plain(&self.inner.layout) = layout.clone();
+        Ok(layout)
     }
 
     pub fn identity(&self) -> &DeviceIdentity {
@@ -259,6 +302,44 @@ fn default_peer_store() -> PeerStore {
     }
 }
 
+/// config.toml 的位置；拿不到配置目录时为 None（只改内存布局）。
+fn default_config_path() -> Option<PathBuf> {
+    crate::util::state_dir()
+        .ok()
+        .map(|dir| dir.join("config.toml"))
+}
+
+fn validate_layout(layout: &[ScreenRect]) -> Result<(), String> {
+    for (index, rect) in layout.iter().enumerate() {
+        let number = index + 1;
+        if rect.device_id.trim().is_empty() {
+            return Err(format!("第 {number} 块屏没有指定设备"));
+        }
+        if rect.width == 0 || rect.height == 0 {
+            return Err(format!("第 {number} 块屏的宽度和高度必须大于 0"));
+        }
+        if rect.width > 32768 || rect.height > 32768 {
+            return Err(format!("第 {number} 块屏尺寸过大"));
+        }
+        if rect.x.abs() > 1_000_000 || rect.y.abs() > 1_000_000 {
+            return Err(format!("第 {number} 块屏的坐标超出范围"));
+        }
+        for other in &layout[..index] {
+            if overlaps(rect, other) {
+                return Err(format!("第 {number} 块屏与前面的屏幕重叠"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn overlaps(a: &ScreenRect, b: &ScreenRect) -> bool {
+    a.x < b.x + b.width as i32
+        && b.x < a.x + a.width as i32
+        && a.y < b.y + b.height as i32
+        && b.y < a.y + a.height as i32
+}
+
 /// 某个线程 panic 过也要能继续工作，中毒的锁直接取回内部值。
 fn lock<T: ?Sized>(mutex: &Mutex<Box<T>>) -> MutexGuard<'_, Box<T>> {
     mutex
@@ -356,5 +437,58 @@ mod tests {
         assert!(state.send_to_peer(PeerMessage::clipboard("still linked")));
         state.detach_peer_link(_new_link);
         assert!(!state.send_to_peer(PeerMessage::clipboard("gone")));
+    }
+
+    #[test]
+    fn layout_edits_apply_and_validate() {
+        let state = test_state();
+        let layout = vec![
+            ScreenRect {
+                device_id: "test-device".into(),
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            },
+            ScreenRect {
+                device_id: "peer".into(),
+                x: 1920,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            },
+        ];
+        let applied = state.set_layout(layout.clone()).unwrap();
+        assert_eq!(applied, layout);
+        assert_eq!(state.layout(), layout);
+        assert_eq!(state.desktop_size(), (1920, 1080));
+
+        let overlap = vec![
+            ScreenRect {
+                device_id: "a".into(),
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            },
+            ScreenRect {
+                device_id: "b".into(),
+                x: 100,
+                y: 100,
+                width: 1920,
+                height: 1080,
+            },
+        ];
+        assert!(state.set_layout(overlap).is_err());
+        assert_eq!(state.layout(), layout);
+
+        let zero = vec![ScreenRect {
+            device_id: "a".into(),
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 1080,
+        }];
+        assert!(state.set_layout(zero).is_err());
     }
 }

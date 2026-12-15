@@ -4,14 +4,19 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'api.dart';
+import 'daemon.dart';
+import 'layout_editor.dart';
 
 /// 主界面：守护进程状态、键鼠接管、设备与配对、布局、剪贴板。
 class HomePage extends StatefulWidget {
-  const HomePage({super.key, this.api, this.tokenPath});
+  const HomePage({super.key, this.api, this.tokenPath, this.daemon});
 
   /// 测试时可注入；正常运行时由界面根据 token 文件创建。
   final MeshDeskApi? api;
   final String? tokenPath;
+
+  /// 测试时可注入；正常运行时由界面负责启动/停止本机 meshd。
+  final DaemonController? daemon;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -30,11 +35,13 @@ class _HomePageState extends State<HomePage> {
   bool _clipboardEdited = false;
   final TextEditingController _clipboardController = TextEditingController();
   Timer? _timer;
+  late final DaemonController _daemon;
 
   @override
   void initState() {
     super.initState();
     _api = widget.api;
+    _daemon = widget.daemon ?? DaemonController();
     _startup();
     _timer = Timer.periodic(const Duration(seconds: 3), (_) {
       _refresh(silent: true);
@@ -52,25 +59,141 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _startup() async {
-    if (_api == null) {
+    if (widget.api == null) {
+      // 界面自己负责拉起本机服务，用户不需要再开终端。
       try {
-        final token = await MeshDeskApi.readToken(widget.tokenPath);
-        if (!mounted) {
-          return;
-        }
-        setState(() {
-          _api = MeshDeskApi(token: token);
-          _setupError = null;
-        });
-      } on ApiException catch (err) {
+        await _daemon.ensureRunning();
+      } on DaemonException catch (err) {
         if (!mounted) {
           return;
         }
         setState(() => _setupError = err.message);
         return;
       }
+      if (!mounted) {
+        return;
+      }
+      if (_api == null) {
+        try {
+          final token = await MeshDeskApi.readToken(widget.tokenPath);
+          if (!mounted) {
+            return;
+          }
+          setState(() {
+            _api = MeshDeskApi(token: token);
+            _setupError = null;
+          });
+        } on ApiException catch (err) {
+          if (!mounted) {
+            return;
+          }
+          setState(() => _setupError = err.message);
+          return;
+        }
+      } else {
+        setState(() => _setupError = null);
+      }
     }
     await _refresh();
+  }
+
+  Future<void> _startService() async {
+    if (widget.api != null) {
+      await _refresh();
+      return;
+    }
+    if (_busy) {
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      await _daemon.ensureRunning();
+      await _startup();
+    } on DaemonException catch (err) {
+      if (mounted) {
+        setState(() => _setupError = err.message);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _busy = false);
+      }
+    }
+  }
+
+  Future<void> _stopService() async {
+    final api = _api;
+    if (api == null || _busy) {
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('停止本机服务？'),
+        content: const Text('停止后本机服务会退出，界面将变为离线状态；可以再点「启动本机服务」重新拉起。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('停止'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) {
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      await _daemon.stop(api);
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _status = null;
+        _devices = [];
+        _layout = [];
+        _pairing = null;
+        _offlineError = '本机服务已停止';
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _busy = false);
+      }
+    }
+  }
+
+  Future<void> _editLayout() async {
+    final api = _api;
+    final status = _status;
+    if (api == null || status == null || _busy) {
+      return;
+    }
+    if (status.capture.running) {
+      _toast('请先停止键鼠接管再修改布局');
+      return;
+    }
+    final edited = await showDialog<List<LayoutRect>>(
+      context: context,
+      builder: (context) => LayoutEditorDialog(
+        layout: _layout,
+        localId: status.device.id,
+        localName: status.device.name,
+        desktopSize: status.desktopSize,
+        devices: _devices,
+      ),
+    );
+    if (!mounted || edited == null) {
+      return;
+    }
+    await _run(() async {
+      final saved = await api.setLayout(edited);
+      if (mounted) {
+        setState(() => _layout = saved);
+      }
+    }, '布局已保存');
   }
 
   Future<void> _refresh({bool silent = false}) async {
@@ -186,7 +309,7 @@ class _HomePageState extends State<HomePage> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('在对端设备生成配对码（`meshd pair-code` 或本应用「配对」区域），然后输入 6 位数字。'),
+            const Text('在对端设备的界面「配对」区域生成 6 位配对码，然后在这里输入它。'),
             const SizedBox(height: 12),
             TextField(
               controller: controller,
@@ -245,12 +368,19 @@ class _HomePageState extends State<HomePage> {
         ],
       ),
       body: _setupError != null
-          ? _SetupView(message: _setupError!, onRetry: _startup)
+          ? _SetupView(
+              message: _setupError!,
+              busy: _busy,
+              onRetry: _startup,
+              onStart: _startService,
+            )
           : status == null
           ? _OfflineView(
               message: _offlineError,
               tokenPath: widget.tokenPath ?? MeshDeskApi.defaultTokenPath(),
-              onRetry: _refresh,
+              busy: _busy,
+              onRetry: _startup,
+              onStart: _startService,
             )
           : RefreshIndicator(
               onRefresh: _refresh,
@@ -262,6 +392,9 @@ class _HomePageState extends State<HomePage> {
                     sessionName: status.activeSession == null
                         ? null
                         : _nameOf(status.activeSession!),
+                    onStop: (widget.api == null || widget.daemon != null)
+                        ? _stopService
+                        : null,
                   ),
                   const SizedBox(height: 12),
                   _CaptureCard(
@@ -301,6 +434,8 @@ class _HomePageState extends State<HomePage> {
                     layout: _layout,
                     localId: status.device.id,
                     nameOf: _nameOf,
+                    busy: _busy,
+                    onEdit: _editLayout,
                   ),
                   const SizedBox(height: 12),
                   _ClipboardCard(
@@ -320,7 +455,7 @@ class _HomePageState extends State<HomePage> {
                   ),
                   const SizedBox(height: 16),
                   Text(
-                    '守护进程与本机 API 由 meshd 提供；配置位于 ~/.config/meshdesk/config.toml',
+                    '本机服务（meshd）由这个界面自动启动和停止；配置位于 ~/.config/meshdesk/config.toml',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.outline,
                     ),
@@ -346,10 +481,17 @@ class _HomePageState extends State<HomePage> {
 }
 
 class _SetupView extends StatelessWidget {
-  const _SetupView({required this.message, required this.onRetry});
+  const _SetupView({
+    required this.message,
+    required this.busy,
+    required this.onRetry,
+    required this.onStart,
+  });
 
   final String message;
+  final bool busy;
   final VoidCallback onRetry;
+  final VoidCallback onStart;
 
   @override
   Widget build(BuildContext context) {
@@ -362,16 +504,28 @@ class _SetupView extends StatelessWidget {
           children: [
             Icon(Icons.key_off, size: 48, color: theme.colorScheme.outline),
             const SizedBox(height: 12),
-            Text('无法读取本地 API token', style: theme.textTheme.titleMedium),
+            Text('无法连接本机服务', style: theme.textTheme.titleMedium),
             const SizedBox(height: 8),
             Text(message, textAlign: TextAlign.center),
             const SizedBox(height: 12),
-            const Text('先运行 `meshd serve` 生成配置目录和 token，再点重试。'),
+            const Text('点击下面的按钮启动本机服务，界面会自动完成后续连接。'),
             const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: onRetry,
-              icon: const Icon(Icons.refresh),
-              label: const Text('重试'),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              alignment: WrapAlignment.center,
+              children: [
+                FilledButton.icon(
+                  onPressed: busy ? null : onStart,
+                  icon: const Icon(Icons.play_arrow),
+                  label: const Text('启动本机服务'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: onRetry,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('重试'),
+                ),
+              ],
             ),
           ],
         ),
@@ -384,12 +538,16 @@ class _OfflineView extends StatelessWidget {
   const _OfflineView({
     required this.message,
     required this.tokenPath,
+    required this.busy,
     required this.onRetry,
+    required this.onStart,
   });
 
   final String? message;
   final String tokenPath;
+  final bool busy;
   final VoidCallback onRetry;
+  final VoidCallback onStart;
 
   @override
   Widget build(BuildContext context) {
@@ -413,10 +571,22 @@ class _OfflineView extends StatelessWidget {
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: onRetry,
-              icon: const Icon(Icons.refresh),
-              label: const Text('重试'),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              alignment: WrapAlignment.center,
+              children: [
+                FilledButton.icon(
+                  onPressed: busy ? null : onStart,
+                  icon: const Icon(Icons.play_arrow),
+                  label: const Text('启动本机服务'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: onRetry,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('重试'),
+                ),
+              ],
             ),
           ],
         ),
@@ -426,10 +596,15 @@ class _OfflineView extends StatelessWidget {
 }
 
 class _StatusCard extends StatelessWidget {
-  const _StatusCard({required this.status, this.sessionName});
+  const _StatusCard({
+    required this.status,
+    this.sessionName,
+    this.onStop,
+  });
 
   final DaemonStatus status;
   final String? sessionName;
+  final VoidCallback? onStop;
 
   @override
   Widget build(BuildContext context) {
@@ -486,6 +661,16 @@ class _StatusCard extends StatelessWidget {
                 ],
               ),
             ),
+            if (onStop != null)
+              Padding(
+                padding: const EdgeInsets.only(left: 4),
+                child: IconButton(
+                  key: const ValueKey('stop-daemon'),
+                  tooltip: '停止本机服务',
+                  onPressed: onStop,
+                  icon: const Icon(Icons.power_settings_new),
+                ),
+              ),
           ],
         ),
       ),
@@ -814,11 +999,15 @@ class _LayoutCard extends StatelessWidget {
     required this.layout,
     required this.localId,
     required this.nameOf,
+    required this.busy,
+    required this.onEdit,
   });
 
   final List<LayoutRect> layout;
   final String localId;
   final String Function(String id) nameOf;
+  final bool busy;
+  final VoidCallback onEdit;
 
   @override
   Widget build(BuildContext context) {
@@ -836,12 +1025,18 @@ class _LayoutCard extends StatelessWidget {
                 Expanded(
                   child: Text('屏幕布局', style: theme.textTheme.titleMedium),
                 ),
+                TextButton.icon(
+                  key: const ValueKey('layout-edit'),
+                  onPressed: busy ? null : onEdit,
+                  icon: const Icon(Icons.edit_outlined),
+                  label: const Text('编辑布局'),
+                ),
               ],
             ),
             const SizedBox(height: 8),
             if (layout.isEmpty)
               Text(
-                '还没有配置布局。编辑 ~/.config/meshdesk/config.toml 添加 [[layout]] 后刷新。',
+                '还没有配置布局。点「编辑布局」添加每台机器的屏幕位置。',
                 style: theme.textTheme.bodySmall,
               )
             else ...[
@@ -862,7 +1057,7 @@ class _LayoutCard extends StatelessWidget {
                   style: theme.textTheme.bodySmall,
                 ),
               const SizedBox(height: 4),
-              Text('修改布局后重启 meshd 生效。',
+              Text('保存后立即生效，所有机器共享同一份布局。',
                   style: theme.textTheme.bodySmall),
             ],
           ],

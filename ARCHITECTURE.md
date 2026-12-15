@@ -118,6 +118,10 @@ hub 侧的输入循环：`evdev` 独占指针 → 相对位移累加到虚拟坐
 - 图形客户端：`app/`（Flutter，Material 3）仅通过本机 HTTP API 与 `meshd` 交互，不进入数据路径；
   `app/lib/api.dart` 是纯 `dart:io` 的强类型客户端，`app/lib/home_page.dart` 每 3 秒轮询状态/设备/
   布局/配对/剪贴板。界面测试用假 HTTP 后端（`app/test/fake_api.dart`）驱动，无需真实守护进程。
+- 两端同一套界面：每台机器运行同一个 `meshdesk` 应用，`app/lib/daemon.dart` 会在界面启动时
+  查找并拉起同包内的 `meshd serve`（`scripts/package-linux.sh` 把 `meshd` 放进 Flutter bundle），
+  用户不需要在终端开关服务；界面还提供「停止本机服务」。布局在 `app/lib/layout_editor.dart`
+  中编辑并通过 `PUT /api/v1/layout` 保存，`meshd` 写回 `config.toml` 并立即生效。
 
 ## 平台矩阵
 

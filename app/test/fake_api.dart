@@ -5,12 +5,23 @@ import 'dart:io';
 import 'package:meshdesk/api.dart';
 
 /// 返回一个使用假 HTTP 后端的 [MeshDeskApi]，用于界面测试。
-MeshDeskApi fakeApi() => MeshDeskApi(token: 'test-token', client: FakeClient());
+MeshDeskApi fakeApi([FakeClient? client]) =>
+    MeshDeskApi(token: 'test-token', client: client ?? FakeClient());
 
 class FakeClient implements HttpClient {
+  String? lastMethod;
+  String? lastPath;
+  Object? lastBody;
+  final List<String> requests = <String>[];
+  final List<Object?> bodies = <Object?>[];
+
   @override
   Future<HttpClientRequest> openUrl(String method, Uri url) async {
-    return _FakeRequest(method, url);
+    lastMethod = method;
+    lastPath = url.path;
+    lastBody = null;
+    requests.add('$method ${url.path}');
+    return _FakeRequest(this, method, url);
   }
 
   @override
@@ -21,8 +32,9 @@ class FakeClient implements HttpClient {
 }
 
 class _FakeRequest implements HttpClientRequest {
-  _FakeRequest(this.requestMethod, this.url);
+  _FakeRequest(this.client, this.requestMethod, this.url);
 
+  final FakeClient client;
   final String requestMethod;
   final Uri url;
   final _FakeHeaders _headers = _FakeHeaders();
@@ -31,7 +43,16 @@ class _FakeRequest implements HttpClientRequest {
   HttpHeaders get headers => _headers;
 
   @override
-  void write(Object? object) {}
+  void write(Object? object) {
+    if (object is String && object.isNotEmpty) {
+      try {
+        client.lastBody = jsonDecode(object);
+      } on FormatException {
+        client.lastBody = object;
+      }
+      client.bodies.add(client.lastBody);
+    }
+  }
 
   @override
   Future<HttpClientResponse> close() async {
@@ -55,9 +76,10 @@ class _FakeRequest implements HttpClientRequest {
         'listen': '0.0.0.0:47800',
         'active_session': 'dev-b',
         'input_backend': 'uinput',
+        'desktop_size': [4480, 1440],
         'capture': {
-          'running': true,
-          'active_peer': 'dev-b',
+          'running': false,
+          'active_peer': null,
           'position': [960.0, 540.0],
           'devices': [
             {
@@ -104,7 +126,7 @@ class _FakeRequest implements HttpClientRequest {
           },
           {
             'device_id': 'dev-b',
-            'x': 1920,
+            'x': 2560,
             'y': 0,
             'width': 1920,
             'height': 1080,

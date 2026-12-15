@@ -31,7 +31,7 @@ pub struct DiscoveryConfig {
     pub port: u16,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScreenRect {
     pub device_id: String,
     pub x: i32,

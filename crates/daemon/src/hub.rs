@@ -737,9 +737,10 @@ impl AppState {
             // XTEST 和 uinput 绝对设备都能直接把光标放到坐标上，本机事件按绝对坐标下发；
             // 这样 Wayland 的指针加速不会让 Router 的虚拟坐标与实际光标漂移。
             let absolute = matches!(self.input_backend(), "x11-xtest" | "uinput");
-            let home = homing_point(&self.config().layout, &self.identity().id);
+            let layout = self.layout();
+            let home = homing_point(&layout, &self.identity().id);
             if absolute {
-                let origin = layout_origin(&self.config().layout, &self.identity().id);
+                let origin = layout_origin(&layout, &self.identity().id);
                 let local = (home.0 - origin.0, home.1 - origin.1);
                 let _ = self.apply_input(&InputEvent::Pointer {
                     dx: local.0,
@@ -763,7 +764,7 @@ impl AppState {
                 info!("相对注入后端：光标归位（先归零到左上角，再移到本机屏中心）");
             }
             let start = Some(home);
-            let mut router = Router::new(&self.config().layout, &self.identity().id, size, start);
+            let mut router = Router::new(&layout, &self.identity().id, size, start);
             router.set_absolute_pointer(absolute);
             debug!(
                 screens = router.screens().len(),

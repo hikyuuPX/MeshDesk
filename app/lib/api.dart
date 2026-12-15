@@ -1,6 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
+/// 本机守护进程的默认 API 地址。
+const defaultDaemonBaseUrl = 'http://127.0.0.1:47800';
+
 /// 守护进程 API 返回的错误（非 2xx 或连接失败）。
 class ApiException implements Exception {
   ApiException(this.message, {this.statusCode});
@@ -137,6 +140,7 @@ class DaemonStatus {
     required this.capture,
     required this.listen,
     this.activeSession,
+    this.desktopSize = const [1920, 1080],
   });
 
   final DeviceIdentity device;
@@ -147,10 +151,15 @@ class DaemonStatus {
   final String inputBackend;
   final CaptureStatus capture;
 
+  /// 本机桌面像素尺寸（本机所有屏幕的包围盒），布局编辑时用作默认尺寸。
+  final List<int> desktopSize;
+
   static DaemonStatus fromJson(Map<String, dynamic> json) {
     final device = DeviceIdentity.fromJson(
       json['device'] as Map<String, dynamic>? ?? const {},
     );
+    final rawSize = json['desktop_size'] as List? ?? const [1920, 1080];
+    final desktopSize = rawSize.map((value) => (value as num?)?.toInt() ?? 0).toList();
     return DaemonStatus(
       device: device,
       peersDiscovered: json['peers_discovered'] as int? ?? 0,
@@ -158,6 +167,7 @@ class DaemonStatus {
       listen: json['listen'] as String? ?? '',
       activeSession: json['active_session'] as String?,
       inputBackend: json['input_backend'] as String? ?? '未知',
+      desktopSize: desktopSize.length == 2 ? desktopSize : const [1920, 1080],
       capture: CaptureStatus.fromJson(
         json['capture'] as Map<String, dynamic>? ?? const {},
       ),
@@ -180,6 +190,16 @@ class LayoutRect {
   final int y;
   final int width;
   final int height;
+
+  Map<String, dynamic> toJson() {
+    return {
+      'device_id': deviceId,
+      'x': x,
+      'y': y,
+      'width': width,
+      'height': height,
+    };
+  }
 
   static LayoutRect fromJson(Map<String, dynamic> json) {
     return LayoutRect(
@@ -212,7 +232,7 @@ class PairingInfo {
 /// `meshd` 本地 API 的轻量客户端（纯 `dart:io`，不引入额外依赖）。
 class MeshDeskApi {
   MeshDeskApi({
-    String baseUrl = 'http://127.0.0.1:47800',
+    String baseUrl = defaultDaemonBaseUrl,
     required this.token,
     HttpClient? client,
   }) : _base = Uri.parse(baseUrl),
@@ -255,7 +275,7 @@ class MeshDeskApi {
       }
       return token;
     } on FileSystemException {
-      throw ApiException('找不到 token 文件：${file.path}\n请先运行 meshd serve');
+      throw ApiException('找不到 token 文件：${file.path}\n请先启动本机服务');
     }
   }
 
@@ -372,6 +392,28 @@ class MeshDeskApi {
         .whereType<Map<String, dynamic>>()
         .map(LayoutRect.fromJson)
         .toList();
+  }
+
+  /// 保存共享屏幕布局（写回本机 config.toml）。
+  Future<List<LayoutRect>> setLayout(List<LayoutRect> layout) async {
+    final data = await _request(
+      'PUT',
+      '/api/v1/layout',
+      body: {'layout': layout.map((rect) => rect.toJson()).toList()},
+    );
+    final saved = (data as Map<String, dynamic>?)?['layout'] as List?;
+    if (saved == null) {
+      return layout;
+    }
+    return saved
+        .whereType<Map<String, dynamic>>()
+        .map(LayoutRect.fromJson)
+        .toList();
+  }
+
+  /// 请求守护进程退出；退出后本机服务可由界面再次启动。
+  Future<void> shutdown() async {
+    await _request('POST', '/api/v1/shutdown');
   }
 
   void close() => _client.close(force: true);

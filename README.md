@@ -63,32 +63,38 @@ cargo test --workspace
 cd app && flutter run -d linux
 ```
 
-## 图形客户端（Flutter）
+## 图形客户端（Flutter）：两端同一套界面
+
+每台机器（hub 和被控端都一样）安装并运行这同一个桌面应用即可。界面会自己找到并拉起本机
+`meshd serve`，读取配置目录里的 token，不需要再开终端执行守护进程或 `capture` 命令：
+
+- 设备状态（名称、id、输入后端、已配对数量、当前会话）
+- 键鼠接管开关、按布局显式切换本机/对端
+- 设备列表：在线状态、配对、连接/断开
+- 配对码生成与配对输入（对端在界面里生成码，本端在界面里输入码）
+- 屏幕布局：可视化 + 「编辑布局」对话框，可添加/删除/修改每台机器的屏幕矩形，
+  保存后写回 `config.toml` 并立即生效
+- 剪贴板读取与手动写入
+- 「停止本机服务」按钮（离线后可再点「启动本机服务」），不需要命令行管理进程
 
 ```bash
 cd app
 flutter pub get
 flutter run -d linux      # 开发运行
-# 或构建后直接运行
-flutter build linux --release
+# 构建发行包（包含 meshd，一起分发）
+../scripts/package-linux.sh
 ./build/linux/x64/release/bundle/meshdesk
 ```
 
-界面读取 `~/.config/meshdesk/token` 连接本机 `meshd`（127.0.0.1:47800），每 3 秒刷新一次，包含：
-
-- 设备状态（名称、id、输入后端、已配对数量、当前会话）
-- 键鼠接管开关、按布局显式切换本机/对端
-- 设备列表：在线状态、配对、连接/断开
-- 配对码生成与配对输入
-- 屏幕布局可视化
-- 剪贴板读取与手动写入
-
-界面不参与数据路径，守护进程未运行或 token 缺失时会显示离线提示。
+界面默认连接 `http://127.0.0.1:47800`，配置目录 `~/.config/meshdesk/`；可用环境变量
+`MESHD_BIN` 指定 `meshd` 路径、`MESHDESK_STATE_DIR` 覆盖配置目录。界面不参与数据路径，
+守护进程未运行或 token 缺失时会显示离线提示，并提供「启动本机服务」按钮。
 
 ![主界面](app/screenshots/home_narrow.png)
 
 ## 两台机器（M2）
 
+图形界面已经覆盖下面这套流程（发现、配对、连接、切屏），命令行仅作为脚本/调试入口。
 两台机器在同一网段、都跑着 `meshd` 即可。广播只在同一网段生效，跨网段要等 M3 的中继/手动地址。
 
 ```bash
@@ -118,7 +124,8 @@ hub 机可以把物理鼠标"抓"走，按虚拟布局在屏幕边界自动切�
 sudo usermod -aG input "$USER"
 ```
 
-配置两块屏的相对位置（像素坐标，与真实显示器排列一致；对端那块写对端 id）：
+配置两块屏的相对位置（像素坐标，与真实显示器排列一致；对端那块写对端 id）。
+推荐直接在图形界面的「屏幕布局 → 编辑布局」里改，下面手写 `config.toml` 的格式仅供参考：
 
 ```toml
 # ~/.config/meshdesk/config.toml
@@ -138,6 +145,7 @@ height = 1080
 ```
 
 ```bash
+# 以下命令等价于图形界面里的「键鼠接管」开关和切屏按钮
 meshd capture start     # 接管键盘和指针；此时只有 MeshDesk 能看到键鼠事件
 meshd capture status    # 抓到了哪些设备、虚拟坐标、当前在哪块屏
 meshd capture stop      # 交还系统（守护进程退出时也会自动交还）

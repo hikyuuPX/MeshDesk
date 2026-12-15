@@ -44,7 +44,8 @@ Flutter UI / CLI 与 `meshd` 之间的契约。M0 用回环 TCP，M1 换成 Unix
   "peers_discovered": 2,
   "paired_peers": 1,
   "active_session": "c3d4…",
-  "input_backend": "x11-xtest",
+  "input_backend": "uinput",
+  "desktop_size": [4480, 1440],
   "capture": {
     "running": true,
     "devices": [
@@ -58,6 +59,7 @@ Flutter UI / CLI 与 `meshd` 之间的契约。M0 用回环 TCP，M1 换成 Unix
 ```
 
 `active_session` 为当前出站链路的对端 id，没有会话时为 `null`。
+`desktop_size` 是根据当前布局算出的本机（仅本设备屏幕）桌面逻辑尺寸 `[宽, 高]`，供界面画布局图和校验坐标。
 `capture` 是 M2.5 的指针抓取状态：`running` 表示物理设备被本进程独占；
 `position` 是跨屏路由维护的虚拟坐标；`active_peer` 非空表示指针正停在对端屏上；
 `error` 会给出被跳过的设备原因（权限不足等）。
@@ -158,9 +160,31 @@ M1 只同步文本。M2 起，`PUT` 在有活动链路时会把文本顺便推�
 { "text": "hello" }
 ```
 
-### `GET /api/v1/config` / `PUT /api/v1/config`
+### `GET /api/v1/config`
 
-读取或替换配置（见 `meshdesk_core::config::Config`）。M0 只读。
+读取配置（见 `meshdesk_core::config::Config`），其中 `layout` 为当前生效的布局。
+修改布局用下面的 `PUT /api/v1/layout`。
+
+### `PUT /api/v1/layout`
+
+替换共享屏幕布局，写回本机 `config.toml` 并立即生效（不重启守护进程）。
+
+```json
+{ "layout": [
+  { "device_id": "a1b2…", "x": 0, "y": 0, "width": 2560, "height": 1440 },
+  { "device_id": "c3d4…", "x": 2560, "y": 0, "width": 1920, "height": 1080 }
+] }
+```
+
+成功返回 `{ "layout": [...], "desktop_size": [宽, 高] }`。校验规则：`device_id` 非空、
+宽高大于 0 且不超过 32768、坐标绝对值不超过 1000000、矩形两两不重叠；失败返回 `400`。
+键鼠接管运行中修改布局返回 `409`，需先 `POST /api/v1/capture {"enabled": false}`。
+界面（Flutter）的「编辑布局」对话框就是调用这个端点。
+
+### `POST /api/v1/shutdown`
+
+请求本机守护进程退出（约 120 ms 后），返回 `{"ok": true}`。界面用它实现
+「停止本机服务」，之后可在同一界面重新启动。
 
 ## 事件流 `GET /api/v1/events`（WebSocket）
 

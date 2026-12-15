@@ -61,6 +61,7 @@ void main() {
       'paired_peers': 1,
       'active_session': 'b2',
       'input_backend': 'uinput',
+      'desktop_size': [4480, 1440],
       'capture': {
         'running': true,
         'devices': [
@@ -77,6 +78,7 @@ void main() {
     expect(status.device.name, 'pc-a');
     expect(status.activeSession, 'b2');
     expect(status.inputBackend, 'uinput');
+    expect(status.desktopSize, [4480, 1440]);
     expect(status.capture.running, isTrue);
     expect(status.capture.devices.single.kind, 'pointer');
     expect(status.capture.position, [4480.0, 360.0]);
@@ -158,5 +160,30 @@ void main() {
     final path = MeshDeskApi.defaultTokenPath();
     expect(path.endsWith('token'), isTrue);
     expect(path.contains('meshdesk'), isTrue);
+  });
+
+  test('保存布局与停止服务请求', () async {
+    responseBody = {
+      'layout': [
+        {'device_id': 'a1', 'x': 0, 'y': 0, 'width': 4480, 'height': 1440},
+      ],
+      'desktop_size': [4480, 1440],
+    };
+    final layout = await api.setLayout(const [
+      LayoutRect(deviceId: 'a1', x: 0, y: 0, width: 4480, height: 1440),
+    ]);
+    expect(layout.single.deviceId, 'a1');
+    expect(lastMethod, 'PUT');
+    expect(lastPath, '/api/v1/layout');
+    expect(lastBody, {
+      'layout': [
+        {'device_id': 'a1', 'x': 0, 'y': 0, 'width': 4480, 'height': 1440},
+      ],
+    });
+
+    responseBody = {'ok': true};
+    await api.shutdown();
+    expect(lastMethod, 'POST');
+    expect(lastPath, '/api/v1/shutdown');
   });
 }
