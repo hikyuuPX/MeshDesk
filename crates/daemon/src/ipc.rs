@@ -248,14 +248,9 @@ async fn clipboard_set(
     Json(body): Json<ClipboardWrite>,
 ) -> Result<StatusCode, ApiError> {
     auth(&headers, &st)?;
-    st.clipboard_set(&body.text).map_err(ApiError::Backend)?;
-    // 有活动链路时同步推到对端；对端只写本地剪贴板，不会再推回来。
-    if st.sessions().active_peer().is_some() {
-        // 推送失败不影响本地写入结果，只记日志：剪贴板是尽力而为。
-        if let Err(err) = st.sessions().send_clipboard(body.text.clone()) {
-            tracing::warn!(error = %err, "剪贴板推送失败");
-        }
-    }
+    // 写入本地并尽力推给当前对端链路；对端只写本地，不会再推回来。
+    st.clipboard_set_local(&body.text)
+        .map_err(ApiError::Backend)?;
     Ok(StatusCode::NO_CONTENT)
 }
 

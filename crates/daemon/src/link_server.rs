@@ -73,7 +73,12 @@ async fn handle(state: AppState, stream: TcpStream, peer: SocketAddr) -> Result<
             }
             write_message(&mut writer, &PeerMessage::auth_ok()).await?;
             info!(%peer, %device_id, "数据链路已建立");
-            data_loop(state, reader, writer, device_id).await
+            let (tx, rx) = tokio::sync::mpsc::channel(64);
+            let link_id = state.attach_peer_link(tx);
+            let link_state = state.clone();
+            let result = data_loop(state, reader, writer, device_id, rx).await;
+            link_state.detach_peer_link(link_id);
+            result
         }
         other => {
             warn!(%peer, kind = other.kind(), "首帧类型不符合预期，断开");
@@ -87,42 +92,58 @@ async fn data_loop(
     mut reader: tokio::net::tcp::OwnedReadHalf,
     mut writer: tokio::net::tcp::OwnedWriteHalf,
     device_id: String,
+    mut outbound: tokio::sync::mpsc::Receiver<PeerMessage>,
 ) -> Result<()> {
     loop {
-        let msg = match read_message(&mut reader).await {
-            Ok(msg) => msg,
-            Err(err) => {
-                info!(%device_id, error = %err, "链路已断开");
-                return Ok(());
-            }
-        };
-        state.peers().touch(&device_id);
-        match msg {
-            PeerMessage::Input { event, .. } => {
-                if let Err(err) = state.apply_input(&event) {
-                    warn!(%device_id, error = %err, "输入注入失败");
+        tokio::select! {
+            incoming = read_message(&mut reader) => {
+                let msg = match incoming {
+                    Ok(msg) => msg,
+                    Err(err) => {
+                        info!(%device_id, error = %err, "链路已断开");
+                        break;
+                    }
+                };
+                state.peers().touch(&device_id);
+                match msg {
+                    PeerMessage::Input { event, .. } => {
+                        if let Err(err) = state.apply_input(&event) {
+                            warn!(%device_id, error = %err, "输入注入失败");
+                        }
+                    }
+                    PeerMessage::Clipboard { text, .. } => {
+                        if let Err(err) = state.clipboard_apply_remote(&text) {
+                            warn!(%device_id, error = %err, "剪贴板写入失败");
+                        }
+                    }
+                    PeerMessage::Ping { .. } => {
+                        if write_message(
+                            &mut writer,
+                            &PeerMessage::Pong {
+                                schema: PEER_SCHEMA,
+                            },
+                        )
+                        .await
+                        .is_err()
+                        {
+                            break;
+                        }
+                    }
+                    PeerMessage::Pong { .. } => {}
+                    other => warn!(%device_id, kind = other.kind(), "数据通道收到意外消息"),
                 }
             }
-            PeerMessage::Clipboard { text, .. } => {
-                if let Err(err) = state.clipboard_set(&text) {
-                    warn!(%device_id, error = %err, "剪贴板写入失败");
+            message = outbound.recv() => {
+                match message {
+                    Some(msg) => {
+                        if write_message(&mut writer, &msg).await.is_err() {
+                            break;
+                        }
+                    }
+                    None => break,
                 }
             }
-            PeerMessage::Ping { .. } => {
-                if write_message(
-                    &mut writer,
-                    &PeerMessage::Pong {
-                        schema: PEER_SCHEMA,
-                    },
-                )
-                .await
-                .is_err()
-                {
-                    return Ok(());
-                }
-            }
-            PeerMessage::Pong { .. } => {}
-            other => warn!(%device_id, kind = other.kind(), "数据通道收到意外消息"),
         }
     }
+    Ok(())
 }

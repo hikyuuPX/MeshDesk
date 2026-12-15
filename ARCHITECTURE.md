@@ -110,6 +110,15 @@ hub 侧的输入循环：`evdev` 独占指针 → 相对位移累加到虚拟坐
 - 本地 API：token 校验 + 仅回环地址；token 权限 0600。
 - 默认拒绝：未配对设备只能看到发现广播，不能发起会话。
 
+## 剪贴板自动同步与图形客户端（M2.5+）
+
+- 剪贴板：`state.rs` 保存 `clipboard_last` 与唯一的 `peer_link`；`clipboard_sync.rs` 每 400 ms
+  轮询，变化则 `send_to_peer`；入站 `Clipboard` 走 `clipboard_apply_remote`，只写本地并更新已知值，
+  不回推。`link_server.rs` 用 `select!` 同时处理入站帧与出站通道，因此 node 也能主动推送。
+- 图形客户端：`app/`（Flutter，Material 3）仅通过本机 HTTP API 与 `meshd` 交互，不进入数据路径；
+  `app/lib/api.dart` 是纯 `dart:io` 的强类型客户端，`app/lib/home_page.dart` 每 3 秒轮询状态/设备/
+  布局/配对/剪贴板。界面测试用假 HTTP 后端（`app/test/fake_api.dart`）驱动，无需真实守护进程。
+
 ## 平台矩阵
 
 | 能力 | Linux X11 | Windows | Linux Wayland | macOS |

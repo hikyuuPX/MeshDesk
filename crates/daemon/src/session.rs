@@ -49,17 +49,6 @@ impl Sessions {
             .map_err(|err| anyhow::anyhow!("写入链路失败: {err}"))
     }
 
-    pub fn send_clipboard(&self, text: String) -> Result<()> {
-        let guard = lock(&self.inner);
-        let Some(active) = guard.as_ref() else {
-            bail!("没有活动会话");
-        };
-        active
-            .tx
-            .try_send(PeerMessage::clipboard(text))
-            .map_err(|err| anyhow::anyhow!("写入链路失败: {err}"))
-    }
-
     pub fn stop(&self) -> Option<String> {
         lock(&self.inner).take().map(|active| active.peer_id)
     }
@@ -160,6 +149,7 @@ pub async fn connect(state: &AppState, peer_id: &str) -> Result<String> {
     }
 
     let (tx, mut rx) = mpsc::channel::<PeerMessage>(256);
+    let link_id = state.attach_peer_link(tx.clone());
     let writer_state = state.clone();
     let writer_peer = peer_id.to_string();
     tokio::spawn(async move {
@@ -177,6 +167,7 @@ pub async fn connect(state: &AppState, peer_id: &str) -> Result<String> {
             }
         }
         writer_state.sessions().clear(&writer_peer);
+        writer_state.detach_peer_link(link_id);
     });
 
     let reader_state = state.clone();
@@ -186,7 +177,7 @@ pub async fn connect(state: &AppState, peer_id: &str) -> Result<String> {
             match read_message(&mut reader).await {
                 Ok(PeerMessage::Pong { .. }) => {}
                 Ok(PeerMessage::Clipboard { text, .. }) => {
-                    if let Err(err) = reader_state.clipboard_set(&text) {
+                    if let Err(err) = reader_state.clipboard_apply_remote(&text) {
                         warn!(error = %err, "写入本地剪贴板失败");
                     }
                 }

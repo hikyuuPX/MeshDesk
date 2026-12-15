@@ -1,6 +1,7 @@
 //! `meshd`：MeshDesk 守护进程入口。
 
 mod client;
+mod clipboard_sync;
 mod discovery;
 mod hub;
 mod ipc;
@@ -339,6 +340,7 @@ async fn serve() -> Result<()> {
             AppState::new_persistent(config, identity, token)
         }
     };
+    clipboard_sync::spawn(state.clone());
     discovery::spawn(state.clone());
     {
         let link_state = state.clone();

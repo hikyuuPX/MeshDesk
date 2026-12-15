@@ -1,11 +1,13 @@
 //! 共享运行时状态。
 
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
 use meshdesk_core::config::Config;
-use meshdesk_core::protocol::{DeviceIdentity, InputEvent};
+use meshdesk_core::protocol::{DeviceIdentity, InputEvent, PeerMessage};
 use meshdesk_input::{Clipboard, InputError, InputSink};
+use tokio::sync::mpsc;
 
 use crate::hub::Hub;
 use crate::pairing::Pairing;
@@ -30,6 +32,18 @@ struct Inner {
     pairing: Pairing,
     sessions: Sessions,
     hub: Hub,
+    /// 当前对端链路的发送端；hub 出站链路和 node 入站链路都登记在这里，
+    /// 剪贴板自动同步用它向对端推送。
+    peer_link: Mutex<Option<PeerLink>>,
+    next_link_id: AtomicU64,
+    /// 最近一次已知的剪贴板文本（本地写入、远端写入或轮询到），
+    /// 用于避免把刚收到的内容再推回去形成回环。
+    clipboard_last: Mutex<Option<String>>,
+}
+
+struct PeerLink {
+    id: u64,
+    tx: mpsc::Sender<PeerMessage>,
 }
 
 impl AppState {
@@ -105,6 +119,9 @@ impl AppState {
                 pairing: Pairing::new(),
                 sessions: Sessions::default(),
                 hub,
+                peer_link: Mutex::new(None),
+                next_link_id: AtomicU64::new(1),
+                clipboard_last: Mutex::new(None),
             }),
         }
     }
@@ -164,8 +181,70 @@ impl AppState {
         lock(&self.inner.clipboard).get_text()
     }
 
-    pub fn clipboard_set(&self, text: &str) -> Result<(), InputError> {
-        lock(&self.inner.clipboard).set_text(text)
+    /// 登记一条对端链路的发送端，返回链路编号；断开时用 `detach_peer_link` 清理。
+    /// 后登记的链路生效，旧链路迟到的清理不会把新链路清掉。
+    pub fn attach_peer_link(&self, tx: mpsc::Sender<PeerMessage>) -> u64 {
+        let id = self.inner.next_link_id.fetch_add(1, Ordering::Relaxed);
+        *lock_plain(&self.inner.peer_link) = Some(PeerLink { id, tx });
+        id
+    }
+
+    pub fn detach_peer_link(&self, id: u64) {
+        let mut guard = lock_plain(&self.inner.peer_link);
+        if guard.as_ref().is_some_and(|link| link.id == id) {
+            *guard = None;
+        }
+    }
+
+    /// 尽力把一条消息发给当前对端链路；没有链路或队列满时返回 false。
+    pub fn send_to_peer(&self, msg: PeerMessage) -> bool {
+        let guard = lock_plain(&self.inner.peer_link);
+        guard
+            .as_ref()
+            .is_some_and(|link| link.tx.try_send(msg).is_ok())
+    }
+
+    /// 本地主动写入剪贴板：更新「已知值」并推送给对端（有链路时）。
+    pub fn clipboard_set_local(&self, text: &str) -> Result<(), InputError> {
+        let mut last = lock_plain(&self.inner.clipboard_last);
+        let result = lock(&self.inner.clipboard).set_text(text);
+        if result.is_ok() {
+            *last = Some(text.to_string());
+            if !self.send_to_peer(PeerMessage::clipboard(text)) {
+                tracing::debug!("没有可用的对端链路，剪贴板只保留在本机");
+            }
+        }
+        result
+    }
+
+    /// 应用对端推来的剪贴板文本：只写本地并更新「已知值」，不再回推。
+    pub fn clipboard_apply_remote(&self, text: &str) -> Result<(), InputError> {
+        let mut last = lock_plain(&self.inner.clipboard_last);
+        let result = lock(&self.inner.clipboard).set_text(text);
+        if result.is_ok() {
+            *last = Some(text.to_string());
+        }
+        result
+    }
+
+    /// 轮询系统剪贴板：相对上次已知值有变化时返回新文本，并记为已知值。
+    pub fn clipboard_poll(&self) -> Result<Option<String>, InputError> {
+        let mut last = lock_plain(&self.inner.clipboard_last);
+        let current = lock(&self.inner.clipboard).get_text()?;
+        match current {
+            Some(text) if last.as_deref() != Some(text.as_str()) => {
+                *last = Some(text.clone());
+                Ok(Some(text))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// 启动时把当前剪贴板记为已知值，避免守护进程一启动就推送旧内容。
+    pub fn clipboard_prime(&self) -> Result<(), InputError> {
+        let mut last = lock_plain(&self.inner.clipboard_last);
+        *last = lock(&self.inner.clipboard).get_text()?;
+        Ok(())
     }
 }
 
@@ -181,7 +260,14 @@ fn default_peer_store() -> PeerStore {
 }
 
 /// 某个线程 panic 过也要能继续工作，中毒的锁直接取回内部值。
-fn lock<T: ?Sized>(mutex: &Mutex<Box<T>>) -> std::sync::MutexGuard<'_, Box<T>> {
+fn lock<T: ?Sized>(mutex: &Mutex<Box<T>>) -> MutexGuard<'_, Box<T>> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// 普通值的锁；中毒后同样取回内部值。
+fn lock_plain<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -225,7 +311,50 @@ mod tests {
     fn clipboard_roundtrips_through_state() {
         let state = test_state();
         assert_eq!(state.clipboard_get().unwrap(), None);
-        state.clipboard_set("MeshDesk").unwrap();
+        state.clipboard_set_local("MeshDesk").unwrap();
         assert_eq!(state.clipboard_get().unwrap().as_deref(), Some("MeshDesk"));
+    }
+
+    #[test]
+    fn clipboard_poll_reports_external_changes_once() {
+        let state = test_state();
+        state.clipboard_prime().unwrap();
+        // 绕过「已知值」模拟别的程序改了剪贴板。
+        lock(&state.inner.clipboard)
+            .set_text("copied elsewhere")
+            .unwrap();
+        assert_eq!(
+            state.clipboard_poll().unwrap().as_deref(),
+            Some("copied elsewhere")
+        );
+        // 同一个值不会被重复推送。
+        assert_eq!(state.clipboard_poll().unwrap(), None);
+    }
+
+    #[test]
+    fn remote_clipboard_is_not_echoed_back_by_polling() {
+        let state = test_state();
+        state.clipboard_apply_remote("from peer").unwrap();
+        assert_eq!(state.clipboard_get().unwrap().as_deref(), Some("from peer"));
+        assert_eq!(state.clipboard_poll().unwrap(), None);
+    }
+
+    #[test]
+    fn local_clipboard_write_is_pushed_to_attached_peer() {
+        let state = test_state();
+        let (tx, mut rx) = mpsc::channel(8);
+        let link = state.attach_peer_link(tx);
+        state.clipboard_set_local("hello").unwrap();
+        match rx.try_recv().unwrap() {
+            PeerMessage::Clipboard { text, .. } => assert_eq!(text, "hello"),
+            other => panic!("unexpected message: {}", other.kind()),
+        }
+        // 旧链路迟到的清理不能清掉新链路。
+        let (tx2, _rx2) = mpsc::channel(8);
+        let _new_link = state.attach_peer_link(tx2);
+        state.detach_peer_link(link);
+        assert!(state.send_to_peer(PeerMessage::clipboard("still linked")));
+        state.detach_peer_link(_new_link);
+        assert!(!state.send_to_peer(PeerMessage::clipboard("gone")));
     }
 }
