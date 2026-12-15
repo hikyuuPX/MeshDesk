@@ -284,7 +284,9 @@ async fn set_layout(
         return Err(ApiError::Conflict("请先停止键鼠接管再修改布局".to_string()));
     }
     let layout = st.set_layout(body.layout).map_err(ApiError::BadRequest)?;
-    Ok(Json(json!({ "layout": layout, "desktop_size": [st.desktop_size().0, st.desktop_size().1] })))
+    Ok(Json(
+        json!({ "layout": layout, "desktop_size": [st.desktop_size().0, st.desktop_size().1] }),
+    ))
 }
 
 /// 停止本机守护进程：先回包，再退出进程，让桌面界面可以自己管理服务生命周期。

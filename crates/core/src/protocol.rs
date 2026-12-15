@@ -210,7 +210,14 @@ pub struct Beacon {
     pub link_port: u16,
 }
 
-/// 两台机器之间的帧消息（配对、鉴权、输入转发）。
+/// 串流视频编码格式。M3 先只支持 H.264。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VideoCodec {
+    H264,
+}
+
+/// 两台机器之间的帧消息（配对、鉴权、输入转发、串流控制）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum PeerMessage {
@@ -267,6 +274,42 @@ pub enum PeerMessage {
         schema: u32,
         text: String,
     },
+    /// 串流请求：请求对端按指定参数采集并编码一屏。
+    #[serde(rename = "stream.request")]
+    StreamRequest {
+        #[serde(default = "peer_schema")]
+        schema: u32,
+        stream_id: u32,
+        width: u16,
+        height: u16,
+        fps: u16,
+        bitrate_kbps: u32,
+        codec: VideoCodec,
+    },
+    /// 串流接受：实际使用的参数（可能被对端裁剪）。
+    #[serde(rename = "stream.accept")]
+    StreamAccept {
+        #[serde(default = "peer_schema")]
+        schema: u32,
+        stream_id: u32,
+        width: u16,
+        height: u16,
+        fps: u16,
+        codec: VideoCodec,
+    },
+    #[serde(rename = "stream.reject")]
+    StreamReject {
+        #[serde(default = "peer_schema")]
+        schema: u32,
+        stream_id: u32,
+        reason: String,
+    },
+    #[serde(rename = "stream.stop")]
+    StreamStop {
+        #[serde(default = "peer_schema")]
+        schema: u32,
+        stream_id: u32,
+    },
     #[serde(rename = "ping")]
     Ping {
         #[serde(default = "peer_schema")]
@@ -291,6 +334,10 @@ impl PeerMessage {
             Self::AuthFail { .. } => "auth.fail",
             Self::Input { .. } => "input",
             Self::Clipboard { .. } => "clipboard",
+            Self::StreamRequest { .. } => "stream.request",
+            Self::StreamAccept { .. } => "stream.accept",
+            Self::StreamReject { .. } => "stream.reject",
+            Self::StreamStop { .. } => "stream.stop",
             Self::Ping { .. } => "ping",
             Self::Pong { .. } => "pong",
         }
@@ -353,6 +400,57 @@ impl PeerMessage {
             text: text.into(),
         }
     }
+
+    pub fn stream_request(
+        stream_id: u32,
+        width: u16,
+        height: u16,
+        fps: u16,
+        bitrate_kbps: u32,
+        codec: VideoCodec,
+    ) -> Self {
+        Self::StreamRequest {
+            schema: PEER_SCHEMA,
+            stream_id,
+            width,
+            height,
+            fps,
+            bitrate_kbps,
+            codec,
+        }
+    }
+
+    pub fn stream_accept(
+        stream_id: u32,
+        width: u16,
+        height: u16,
+        fps: u16,
+        codec: VideoCodec,
+    ) -> Self {
+        Self::StreamAccept {
+            schema: PEER_SCHEMA,
+            stream_id,
+            width,
+            height,
+            fps,
+            codec,
+        }
+    }
+
+    pub fn stream_reject(stream_id: u32, reason: impl Into<String>) -> Self {
+        Self::StreamReject {
+            schema: PEER_SCHEMA,
+            stream_id,
+            reason: reason.into(),
+        }
+    }
+
+    pub fn stream_stop(stream_id: u32) -> Self {
+        Self::StreamStop {
+            schema: PEER_SCHEMA,
+            stream_id,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -385,5 +483,24 @@ mod tests {
     fn platform_roundtrip() {
         let p: Platform = serde_json::from_str("\"windows\"").unwrap();
         assert_eq!(p, Platform::Windows);
+    }
+
+    #[test]
+    fn stream_control_messages_roundtrip() {
+        let msg = PeerMessage::stream_request(7, 1920, 1080, 60, 12_000, VideoCodec::H264);
+        let json = serde_json::to_value(&msg).unwrap();
+        assert_eq!(json["type"], "stream.request");
+        assert_eq!(json["width"], 1920);
+        assert_eq!(json["codec"], "h264");
+        let back: PeerMessage = serde_json::from_value(json).unwrap();
+        assert_eq!(back.kind(), "stream.request");
+
+        let accept = PeerMessage::stream_accept(7, 1920, 1080, 60, VideoCodec::H264);
+        let json = serde_json::to_value(&accept).unwrap();
+        assert_eq!(json["type"], "stream.accept");
+        let reject = PeerMessage::stream_reject(7, "忙");
+        assert_eq!(reject.kind(), "stream.reject");
+        let stop = PeerMessage::stream_stop(7);
+        assert_eq!(stop.kind(), "stream.stop");
     }
 }

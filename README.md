@@ -9,16 +9,18 @@ MeshDesk 把「软件 KVM（键鼠跨屏）」和「低延迟串流（远程出�
 - 数据面（输入注入、屏幕采集、编解码、传输）：Rust 守护进程，后续走 QUIC
 - 表现层（托盘、设置、设备列表、串流控制）：Flutter 客户端 `app/`
 
-> 状态：**M2.5 键鼠跨屏可用 + Flutter 图形客户端**。两台 Linux 机器之间已能发现、配对、建立链路，
+> 状态：**M2.5 键鼠跨屏可用 + Flutter 图形客户端 + M3 媒体管线基础**。两台 Linux 机器之间已能发现、配对、建立链路，
 > 抓取本机键鼠并按布局跨屏切换，目标端用 X11 XTEST 或 Wayland uinput 注入；文本剪贴板在链路上
-> 双向自动同步（约 0.4 秒）；图形客户端可完成设备、配对、接管、切换、布局预览和剪贴板操作。
-> 自动重连、开机自启和串流尚未做。
+> 双向自动同步（约 0.4 秒）；图形客户端可完成设备、配对、接管、切换、布局编辑和剪贴板操作。
+> M3 已完成采集/编码/分片/解码库与 `stream.*` 协议类型（回环测试通过），QUIC 传输、daemon 集成、
+> 画面显示和 Wayland 采集尚未做。
 
 ## 目录
 
 ```
 crates/core/    协议类型、配置、发现与布局（纯 Rust，无平台依赖）
-crates/input/   输入注入与剪贴板后端（X11 XTEST / 占位实现）
+crates/input/   输入注入与剪贴板后端（X11 XTEST / uinput / 占位实现）
+crates/media/   屏幕采集、H.264 编解码与视频分片封装
 crates/daemon/  meshd：IPC、发现、配对、链路、会话、后端装配
 app/            Flutter 客户端（仅 UI，不碰数据面）
 docs/           设计与接口文档
@@ -29,6 +31,7 @@ docs/           设计与接口文档
 - [PRODUCT.md](PRODUCT.md) — 用户、场景、MVP 范围、非目标、指标
 - [ARCHITECTURE.md](ARCHITECTURE.md) — 进程模型、crate 边界、安全模型、平台矩阵
 - [api.md](api.md) — 守护进程本地 API 契约（v0）
+- [docs/streaming.md](docs/streaming.md) — M3 串流媒体管线与分片协议
 
 ## 开发环境
 
