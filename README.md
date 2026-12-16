@@ -15,7 +15,7 @@ MeshDesk 把「软件 KVM（键鼠跨屏）」和「低延迟串流（远程出�
 > 对端链路已从明文 TCP 换成 QUIC/TLS 1.3（自签证书 + 配对时记录的 SHA-256 指纹校验），
 > 配对/鉴权/剪贴板/输入全部走加密链路；M3 串流闭环已打通：`POST /api/v1/stream`
 > 请求对端画面，H.264 经 QUIC 单向流传到本机解码，界面「对端画面」窗口通过
-> `/api/v1/video`（WebSocket 二进制 JPEG）显示。界面可设置分辨率 / 帧率 / 码率，
+> `/api/v1/video`（WebSocket 二进制原始 RGBA，`MRGB` 头 + 宽高 + 像素；旧版 JPEG 帧仍兼容）显示。界面可设置分辨率 / 帧率 / 码率，
 > 打开画面后也能在工具栏里调整并自动重启串流；采集源：X11 会话用 X11 整屏；
 > Wayland 会话走 `xdg-desktop-portal` ScreenCast + PipeWire（`gst-launch-1.0` 的
 > `pipewiresrc` 读帧，需要系统装有 GStreamer 的 `pipewire` 插件），首次采集时

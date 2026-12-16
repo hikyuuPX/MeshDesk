@@ -435,11 +435,13 @@ async fn push_video(mut socket: WebSocket, st: AppState) {
     loop {
         let frame = frames.borrow().clone();
         if let Some(frame) = frame {
-            if socket
-                .send(Message::Binary(frame.jpeg.clone().into()))
-                .await
-                .is_err()
-            {
+            // 二进制帧格式：`MRGB` + u32 宽 + u32 高（大端）+ RGBA 像素。
+            let mut message = Vec::with_capacity(12 + frame.rgba.len());
+            message.extend_from_slice(b"MRGB");
+            message.extend_from_slice(&frame.width.to_be_bytes());
+            message.extend_from_slice(&frame.height.to_be_bytes());
+            message.extend_from_slice(&frame.rgba);
+            if socket.send(Message::Binary(message.into())).await.is_err() {
                 break;
             }
         }

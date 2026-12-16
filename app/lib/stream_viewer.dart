@@ -13,7 +13,7 @@ import 'input_map.dart';
 import 'stream_params.dart';
 import 'theme.dart';
 
-/// 对端画面查看器：进入时请求串流，退出时停止；通过本地 WebSocket 接收 JPEG 帧。
+/// 对端画面查看器：进入时请求串流，退出时停止；通过本地 WebSocket 接收帧。
 ///
 /// 交互参考 Parsec：F11（或工具栏按钮）切换全屏，全屏时鼠标静止后自动隐藏顶栏，
 /// 只解码最新一帧避免积压，并显示接收帧率 / 码率 / 解码耗时。
@@ -42,6 +42,8 @@ class _StreamViewerPageState extends State<StreamViewerPage> {
   StreamSubscription<dynamic>? _subscription;
   ui.Image? _image;
   Uint8List? _pendingFrame;
+  int? _pendingRawWidth;
+  int? _pendingRawHeight;
   bool _decoding = false;
   String? _error;
   String _info = '正在向对端请求画面…';
@@ -156,16 +158,34 @@ class _StreamViewerPageState extends State<StreamViewerPage> {
   }
 
   void _onVideoMessage(List<int> message, int generation) {
-    final bytes = Uint8List.fromList(message);
-    final size = _jpegSize(bytes);
+    final bytes = message is Uint8List ? message : Uint8List.fromList(message);
     _frames++;
     _fpsWindowFrames++;
     _bytesWindow += bytes.length;
-    if (size != null) {
-      _frameWidth = size.$1;
-      _frameHeight = size.$2;
+    // 新协议：`MRGB` + u32 宽 + u32 高（大端）+ RGBA；旧版守护进程发 JPEG，保留兼容。
+    final isRaw = bytes.length >= 12 &&
+        bytes[0] == 0x4D &&
+        bytes[1] == 0x52 &&
+        bytes[2] == 0x47 &&
+        bytes[3] == 0x42;
+    if (isRaw) {
+      final width = ByteData.sublistView(bytes, 4, 8).getUint32(0);
+      final height = ByteData.sublistView(bytes, 8, 12).getUint32(0);
+      _frameWidth = width;
+      _frameHeight = height;
+      _pendingRawWidth = width;
+      _pendingRawHeight = height;
+      _pendingFrame = Uint8List.sublistView(bytes, 12);
+    } else {
+      final size = _jpegSize(bytes);
+      _pendingRawWidth = null;
+      _pendingRawHeight = null;
+      if (size != null) {
+        _frameWidth = size.$1;
+        _frameHeight = size.$2;
+      }
+      _pendingFrame = bytes;
     }
-    _pendingFrame = bytes;
     if (!_decoding) {
       unawaited(_drainDecode(generation));
     }
@@ -183,14 +203,22 @@ class _StreamViewerPageState extends State<StreamViewerPage> {
         if (bytes == null) {
           break;
         }
+        final rawWidth = _pendingRawWidth;
+        final rawHeight = _pendingRawHeight;
         _pendingFrame = null;
+        _pendingRawWidth = null;
+        _pendingRawHeight = null;
         final stopwatch = Stopwatch()..start();
         ui.Image? decoded;
         try {
-          final codec = await ui.instantiateImageCodec(bytes);
-          final frameInfo = await codec.getNextFrame();
-          codec.dispose();
-          decoded = frameInfo.image;
+          if (rawWidth != null && rawHeight != null) {
+            decoded = await _decodeRaw(bytes, rawWidth, rawHeight);
+          } else {
+            final codec = await ui.instantiateImageCodec(bytes);
+            final frameInfo = await codec.getNextFrame();
+            codec.dispose();
+            decoded = frameInfo.image;
+          }
         } on Object {
           decoded = null;
         }
@@ -256,6 +284,8 @@ class _StreamViewerPageState extends State<StreamViewerPage> {
       _params = params;
       _image = null;
       _pendingFrame = null;
+      _pendingRawWidth = null;
+      _pendingRawHeight = null;
       _frames = 0;
       _frameWidth = null;
       _frameHeight = null;
@@ -508,6 +538,19 @@ class _StreamViewerPageState extends State<StreamViewerPage> {
     }
     final factor = math.min(view.width / fw, view.height / fh);
     return factor <= 0 ? 1 : 1 / factor;
+  }
+
+  /// 把原始 RGBA 像素直接交给 Flutter 引擎生成图像（不经过 JPEG 编解码）。
+  Future<ui.Image> _decodeRaw(Uint8List pixels, int width, int height) {
+    final completer = Completer<ui.Image>();
+    ui.decodeImageFromPixels(
+      pixels,
+      width,
+      height,
+      ui.PixelFormat.rgba8888,
+      completer.complete,
+    );
+    return completer.future;
   }
 
   /// 从 JPEG 字节里读出实际画面尺寸（SOF 段），解析失败返回 null。

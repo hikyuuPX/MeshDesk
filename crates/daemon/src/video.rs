@@ -1,4 +1,4 @@
-//! 串流数据面：H.264 采集编码 → QUIC 单向流传帧 → 解码 → 本地 JPEG 预览。
+//! 串流数据面：H.264 采集编码 → QUIC 单向流传帧 → 解码 → 本地原始 RGBA 预览。
 //!
 //! 控制消息（`stream.request/accept/reject/stop`）仍走对端链路的双向控制流；
 //! 每路视频在 QUIC 连接上各开一条单向流，流内每帧分片前加 4 字节大端长度。
@@ -13,25 +13,13 @@ use tracing::{info, warn};
 
 use crate::state::AppState;
 
-/// 当前最新一帧的 JPEG 预览，供本地界面通过 WebSocket 拉取。
+/// 当前最新一帧的原始 RGBA 画面，供本地界面通过 WebSocket 拉取。
+/// 界面直接以 `decodeImageFromPixels` 上屏，去掉解码后的 JPEG 二次编解码。
 #[derive(Debug, Clone)]
 pub struct LatestFrame {
-    pub jpeg: Vec<u8>,
-}
-
-/// 把 RGBA 帧编码成 JPEG（质量 0-100）。
-pub fn encode_jpeg(frame: &Frame, quality: u8) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    let encoder = jpeg_encoder::Encoder::new(&mut out, quality);
-    encoder
-        .encode(
-            &frame.rgba,
-            frame.width as u16,
-            frame.height as u16,
-            jpeg_encoder::ColorType::Rgba,
-        )
-        .ok()?;
-    Some(out)
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
 }
 
 /// 发送端准备结果：接受消息 + 采集器 + 编码器 + 实际参数。
@@ -366,9 +354,11 @@ async fn recv_stream(state: AppState, mut recv: quinn::RecvStream, first_len: Op
         }
         match decoder.decode(&frame.data) {
             Ok(Some(image)) => {
-                if let Some(jpeg) = encode_jpeg(&image, 80) {
-                    state.publish_video(Arc::new(LatestFrame { jpeg }));
-                }
+                state.publish_video(Arc::new(LatestFrame {
+                    width: image.width,
+                    height: image.height,
+                    rgba: image.rgba,
+                }));
             }
             Ok(None) => {}
             Err(err) => warn!(error = %err, "H.264 解码失败"),
@@ -497,7 +487,8 @@ mod tests {
         })
         .await
         .expect("超时未收到预览帧");
-        assert!(frame.jpeg.starts_with(&[0xFF, 0xD8]));
+        assert_eq!((frame.width, frame.height), (320, 180));
+        assert_eq!(frame.rgba.len(), 320 * 180 * 4);
         let _ = cancel_tx.send(());
         sender_task.abort();
         recv_task.abort();

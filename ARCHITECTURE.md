@@ -149,7 +149,9 @@ hub 侧的输入循环：`evdev` 独占指针 → 相对位移累加到虚拟坐
   `audio::recv_stream`，写入 `pw-play`/`pacat`/`aplay` 播放。音频与视频同生命周期，
   由 `run_sender` 退出时的 `StopAudio` 停止；`MESHDESK_NO_AUDIO=1` 关闭，
   `MESHDESK_AUDIO_TESTTONE=1` 发送内置测试音。
-- 串流省解码：`video.rs` 在无 `/api/v1/video` 预览订阅时跳帧、不执行 H.264 解码与 JPEG 编码。
+- 串流省解码：`video.rs` 在无 `/api/v1/video` 预览订阅时跳帧、不执行 H.264 解码与预览编码；
+  预览改为直接把解码后的 RGBA 经 WebSocket 发到界面（`MRGB` + 宽高 + 像素），界面用
+  `decodeImageFromPixels` 上屏，去掉了 JPEG 二次编解码，界面仍兼容旧版 JPEG 帧。
 - 托盘与小窗口：`app/lib/tray.dart` 用纯 Dart `dbus` 注册 `org.meshdesk.Tray`
   （StatusNotifierItem + com.canonical.dbusmenu，菜单项「显示 MeshDesk」「退出」），
   `app/lib/main.dart` 用 `window_manager` 设置 420×760 窗口并在关闭时隐藏到托盘；

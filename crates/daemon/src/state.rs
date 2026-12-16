@@ -50,7 +50,7 @@ struct Inner {
     /// 最近一次已知的剪贴板文本（本地写入、远端写入或轮询到），
     /// 用于避免把刚收到的内容再推回去形成回环。
     clipboard_last: Mutex<Option<String>>,
-    /// 对端传来的最新一帧 JPEG 预览；本地界面通过 `/api/v1/video` 订阅。
+    /// 对端传来的最新一帧原始 RGBA 画面；本地界面通过 `/api/v1/video` 订阅。
     video: watch::Sender<Option<Arc<crate::video::LatestFrame>>>,
     /// 正在发送的视频流取消句柄（stream_id → 取消信号）。
     stream_cancel: Mutex<HashMap<u32, oneshot::Sender<()>>>,
@@ -407,7 +407,7 @@ impl AppState {
         self.inner.video.subscribe()
     }
 
-    /// 是否有界面在观看预览；没有时接收端跳过解码和 JPEG 编码以省 CPU。
+    /// 是否有界面在观看预览；没有时接收端跳过 H.264 解码以省 CPU。
     pub fn has_video_subscribers(&self) -> bool {
         self.inner.video.receiver_count() > 0
     }
