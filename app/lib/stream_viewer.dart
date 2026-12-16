@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:window_manager/window_manager.dart';
 
 import 'api.dart';
 import 'input_map.dart';
@@ -12,7 +14,9 @@ import 'stream_params.dart';
 import 'theme.dart';
 
 /// 对端画面查看器：进入时请求串流，退出时停止；通过本地 WebSocket 接收 JPEG 帧。
-/// 运行中可通过工具栏的“参数”按钮调整分辨率/帧率/码率并重新开始串流。
+///
+/// 交互参考 Parsec：F11（或工具栏按钮）切换全屏，全屏时鼠标静止后自动隐藏顶栏，
+/// 只解码最新一帧避免积压，并显示接收帧率 / 码率 / 解码耗时。
 class StreamViewerPage extends StatefulWidget {
   const StreamViewerPage({
     super.key,
@@ -36,7 +40,9 @@ class StreamViewerPage extends StatefulWidget {
 class _StreamViewerPageState extends State<StreamViewerPage> {
   WebSocket? _socket;
   StreamSubscription<dynamic>? _subscription;
-  Uint8List? _frame;
+  ui.Image? _image;
+  Uint8List? _pendingFrame;
+  bool _decoding = false;
   String? _error;
   String _info = '正在向对端请求画面…';
   int _frames = 0;
@@ -55,10 +61,43 @@ class _StreamViewerPageState extends State<StreamViewerPage> {
   Future<void> _sendQueue = Future<void>.value();
   bool _forwardErrorShown = false;
 
+  // 接收统计（每秒刷新一次）。
+  Timer? _statsTimer;
+  int _fpsWindowFrames = 0;
+  int _bytesWindow = 0;
+  int _decodeWindowMs = 0;
+  int _decodeWindowFrames = 0;
+  int _recvFps = 0;
+  int _kbps = 0;
+  double _avgDecodeMs = 0;
+
+  // 全屏与悬浮工具栏。
+  bool _fullscreen = false;
+  bool _chromeVisible = true;
+  Timer? _chromeTimer;
+
+  bool get _isStandalone => widget.onClose != null;
+
   @override
   void initState() {
     super.initState();
     _params = widget.params;
+    _statsTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _recvFps = _fpsWindowFrames;
+        _kbps = _bytesWindow * 8 ~/ 1000;
+        if (_decodeWindowFrames > 0) {
+          _avgDecodeMs = _decodeWindowMs / _decodeWindowFrames;
+        }
+        _fpsWindowFrames = 0;
+        _bytesWindow = 0;
+        _decodeWindowMs = 0;
+        _decodeWindowFrames = 0;
+      });
+    });
     _start();
   }
 
@@ -95,15 +134,7 @@ class _StreamViewerPageState extends State<StreamViewerPage> {
       _subscription = socket.listen(
         (message) {
           if (message is List<int> && mounted && generation == _generation) {
-            final bytes = Uint8List.fromList(message);
-            final size = _jpegSize(bytes);
-            setState(() {
-              _frame = bytes;
-              _frames++;
-              _frameWidth = size?.$1;
-              _frameHeight = size?.$2;
-              _error = null;
-            });
+            _onVideoMessage(message, generation);
           }
         },
         onError: (Object err) {
@@ -121,6 +152,77 @@ class _StreamViewerPageState extends State<StreamViewerPage> {
       if (mounted && generation == _generation) {
         setState(() => _error = '无法连接画面通道：$err');
       }
+    }
+  }
+
+  void _onVideoMessage(List<int> message, int generation) {
+    final bytes = Uint8List.fromList(message);
+    final size = _jpegSize(bytes);
+    _frames++;
+    _fpsWindowFrames++;
+    _bytesWindow += bytes.length;
+    if (size != null) {
+      _frameWidth = size.$1;
+      _frameHeight = size.$2;
+    }
+    _pendingFrame = bytes;
+    if (!_decoding) {
+      unawaited(_drainDecode(generation));
+    }
+  }
+
+  /// 始终只解码最新一帧：解码期间到达的旧帧被直接丢弃，避免延迟越积越大。
+  Future<void> _drainDecode(int generation) async {
+    if (_decoding) {
+      return;
+    }
+    _decoding = true;
+    try {
+      while (true) {
+        final bytes = _pendingFrame;
+        if (bytes == null) {
+          break;
+        }
+        _pendingFrame = null;
+        final stopwatch = Stopwatch()..start();
+        ui.Image? decoded;
+        try {
+          final codec = await ui.instantiateImageCodec(bytes);
+          final frameInfo = await codec.getNextFrame();
+          codec.dispose();
+          decoded = frameInfo.image;
+        } on Object {
+          decoded = null;
+        }
+        stopwatch.stop();
+        if (!mounted || generation != _generation) {
+          decoded?.dispose();
+          break;
+        }
+        if (decoded == null) {
+          continue;
+        }
+        _decodeWindowMs += stopwatch.elapsedMilliseconds;
+        _decodeWindowFrames++;
+        // 解码期间又来了新帧：不展示这一帧，直接继续处理最新帧。
+        if (_pendingFrame != null) {
+          decoded.dispose();
+          continue;
+        }
+        final old = _image;
+        setState(() {
+          _image = decoded;
+          _error = null;
+        });
+        if (old != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
+        }
+      }
+    } finally {
+      _decoding = false;
+    }
+    if (_pendingFrame != null && mounted && generation == _generation) {
+      unawaited(_drainDecode(generation));
     }
   }
 
@@ -149,15 +251,27 @@ class _StreamViewerPageState extends State<StreamViewerPage> {
     if (!mounted) {
       return;
     }
+    final old = _image;
     setState(() {
       _params = params;
-      _frame = null;
+      _image = null;
+      _pendingFrame = null;
       _frames = 0;
       _frameWidth = null;
       _frameHeight = null;
       _error = null;
       _info = '正在向对端请求画面…';
+      _fpsWindowFrames = 0;
+      _bytesWindow = 0;
+      _decodeWindowMs = 0;
+      _decodeWindowFrames = 0;
+      _recvFps = 0;
+      _kbps = 0;
+      _avgDecodeMs = 0;
     });
+    if (old != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
+    }
     await _start();
   }
 
@@ -199,7 +313,11 @@ class _StreamViewerPageState extends State<StreamViewerPage> {
         );
       },
     );
-    if (applied == null || !mounted) {
+    if (!mounted) {
+      return;
+    }
+    _focusNode.requestFocus();
+    if (applied == null) {
       return;
     }
     await _applyParams(applied);
@@ -208,14 +326,16 @@ class _StreamViewerPageState extends State<StreamViewerPage> {
   @override
   void dispose() {
     _generation++;
+    _statsTimer?.cancel();
+    _chromeTimer?.cancel();
     _moveTimer?.cancel();
     _focusNode.dispose();
     _subscription?.cancel();
     _socket?.close();
+    _image?.dispose();
     widget.api.stream(false).catchError((Object _) {});
     super.dispose();
   }
-
 
   void _sendEvent(Map<String, dynamic> event) {
     _sendQueue = _sendQueue.then((_) async {
@@ -316,6 +436,19 @@ class _StreamViewerPageState extends State<StreamViewerPage> {
     if (event is! KeyDownEvent && event is! KeyUpEvent) {
       return KeyEventResult.ignored;
     }
+    final logicalKey = event.logicalKey;
+    if (logicalKey == LogicalKeyboardKey.f11) {
+      if (event is KeyDownEvent) {
+        _toggleFullscreen();
+      }
+      return KeyEventResult.handled;
+    }
+    if (logicalKey == LogicalKeyboardKey.escape && _fullscreen) {
+      if (event is KeyDownEvent) {
+        _toggleFullscreen();
+      }
+      return KeyEventResult.handled;
+    }
     final code = evdevFromHidUsage(event.physicalKey.usbHidUsage);
     if (code == null) {
       return KeyEventResult.ignored;
@@ -327,6 +460,41 @@ class _StreamViewerPageState extends State<StreamViewerPage> {
       'pressed': event is KeyDownEvent,
     });
     return KeyEventResult.handled;
+  }
+
+  void _toggleFullscreen() {
+    final next = !_fullscreen;
+    if (mounted) {
+      setState(() {
+        _fullscreen = next;
+        _chromeVisible = true;
+      });
+    }
+    if (_isStandalone) {
+      unawaited(windowManager.setFullScreen(next).catchError((Object _) {}));
+    }
+    if (next) {
+      _noteActivity();
+    } else {
+      _chromeTimer?.cancel();
+    }
+    _focusNode.requestFocus();
+  }
+
+  /// 全屏时鼠标/键盘有操作就显示顶栏，静止 2.5 秒后自动隐藏。
+  void _noteActivity() {
+    if (!_fullscreen) {
+      return;
+    }
+    _chromeTimer?.cancel();
+    if (!_chromeVisible) {
+      setState(() => _chromeVisible = true);
+    }
+    _chromeTimer = Timer(const Duration(milliseconds: 2500), () {
+      if (mounted && _fullscreen) {
+        setState(() => _chromeVisible = false);
+      }
+    });
   }
 
   double _pixelScale(Size view) {
@@ -388,6 +556,16 @@ class _StreamViewerPageState extends State<StreamViewerPage> {
     return '${_params.summary}$actual$frames';
   }
 
+  String get _statsText {
+    if (_frames == 0) {
+      return '';
+    }
+    final rate = _kbps >= 1000
+        ? '${(_kbps / 1000).toStringAsFixed(1)} Mbps'
+        : '$_kbps kbps';
+    return '$_recvFps fps · $rate · 解码 ${_avgDecodeMs.toStringAsFixed(1)} ms';
+  }
+
   /// 所选分辨率未被对端应用时给出明确提示（通常是对端 meshd 还是旧版本）。
   String? get _mismatchWarning {
     final width = _params.width;
@@ -410,11 +588,106 @@ class _StreamViewerPageState extends State<StreamViewerPage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final frame = _frame;
-    final error = _error;
-    final size = (_frameWidth != null && _frameHeight != null)
-        ? '$_frameWidth×$_frameHeight'
-        : '对端桌面';
+    if (_fullscreen) {
+      return Scaffold(
+        backgroundColor: Colors.black,
+        body: Stack(
+          children: [
+            Positioned.fill(child: _buildVideoArea(theme, fullscreen: true)),
+            Positioned(
+              left: 0,
+              top: 0,
+              right: 0,
+              child: _fullscreenChrome(
+                child: SafeArea(
+                  bottom: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 8, 10, 0),
+                    child: Row(
+                      children: [
+                        _OverlayIconButton(
+                          icon: Icons.close_rounded,
+                          tooltip: '关闭画面',
+                          onPressed:
+                              widget.onClose ?? () => Navigator.of(context).pop(),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            '${widget.peerName} · 对端画面',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                        _OverlayIconButton(
+                          key: const ValueKey('stream-params'),
+                          icon: Icons.tune_rounded,
+                          tooltip: '串流参数',
+                          onPressed: _openParamsDialog,
+                        ),
+                        const SizedBox(width: 6),
+                        _OverlayIconButton(
+                          key: const ValueKey('stream-fullscreen'),
+                          icon: Icons.fullscreen_exit_rounded,
+                          tooltip: '退出全屏（F11 / Esc）',
+                          onPressed: _toggleFullscreen,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: _fullscreenChrome(
+                child: SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (_mismatchWarning != null)
+                          Text(
+                            _mismatchWarning!,
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: const Color(0xFFFF8A8A),
+                            ),
+                          ),
+                        if (_error != null)
+                          Text(
+                            _error!,
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: const Color(0xFFFF8A8A),
+                            ),
+                          ),
+                        Text(
+                          _statsText.isEmpty
+                              ? 'F11 或 Esc 退出全屏'
+                              : '$_statsText · F11 / Esc 退出全屏',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: const Color(0xCCEDF0F5),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     return Scaffold(
       backgroundColor: MeshColors.bg,
       body: SafeArea(
@@ -437,6 +710,13 @@ class _StreamViewerPageState extends State<StreamViewerPage> {
                     child: Text('对端画面', style: theme.textTheme.titleLarge),
                   ),
                   SoftIconButton(
+                    key: const ValueKey('stream-fullscreen'),
+                    icon: Icons.fullscreen_rounded,
+                    tooltip: '全屏（F11）',
+                    onPressed: _toggleFullscreen,
+                  ),
+                  const SizedBox(width: 6),
+                  SoftIconButton(
                     key: const ValueKey('stream-params'),
                     icon: Icons.tune_rounded,
                     tooltip: '串流参数',
@@ -445,125 +725,7 @@ class _StreamViewerPageState extends State<StreamViewerPage> {
                 ],
               ),
               const SizedBox(height: 14),
-              Expanded(
-                child: Focus(
-                  focusNode: _focusNode,
-                  autofocus: true,
-                  onKeyEvent: _handleKey,
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      final scale = _pixelScale(constraints.biggest);
-                      return Listener(
-                        behavior: HitTestBehavior.opaque,
-                        onPointerHover: (e) =>
-                            _queueMove(e.delta.dx, e.delta.dy, scale),
-                        onPointerMove: (e) {
-                          _queueMove(e.delta.dx, e.delta.dy, scale);
-                          _handleButtons(e);
-                        },
-                        onPointerDown: (e) {
-                          _focusNode.requestFocus();
-                          _handleButtons(e);
-                        },
-                        onPointerUp: _handleButtons,
-                        onPointerCancel: _handleButtons,
-                        onPointerSignal: (e) {
-                          if (e is PointerScrollEvent) {
-                            _queueWheel(e.scrollDelta.dx, e.scrollDelta.dy);
-                          }
-                        },
-                        child: ClipRRect(
-                  borderRadius: BorderRadius.circular(18),
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: MeshColors.screen,
-                      borderRadius: BorderRadius.circular(18),
-                      boxShadow: MeshShadow.raised,
-                    ),
-                    child: Stack(
-                      children: [
-                        Positioned.fill(
-                          child: error != null
-                              ? Center(
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(24),
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const Icon(
-                                          Icons.error_outline_rounded,
-                                          size: 48,
-                                          color: Color(0xFF7F8BA0),
-                                        ),
-                                        const SizedBox(height: 12),
-                                        Text(
-                                          error,
-                                          textAlign: TextAlign.center,
-                                          style: theme.textTheme.bodyMedium
-                                              ?.copyWith(
-                                                color: const Color(0xFFD6DCE6),
-                                              ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                )
-                              : frame == null
-                              ? Center(
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Icon(
-                                        Icons.desktop_windows_outlined,
-                                        size: 44,
-                                        color: Color(0xFF7F8BA0),
-                                      ),
-                                      const SizedBox(height: 10),
-                                      Text(
-                                        '等待第一帧...',
-                                        style: theme.textTheme.bodyMedium
-                                            ?.copyWith(
-                                              color: const Color(0xFF9AA6B8),
-                                            ),
-                                      ),
-                                    ],
-                                  ),
-                                )
-                              : Image.memory(
-                                  frame,
-                                  gaplessPlayback: true,
-                                  fit: BoxFit.contain,
-                                ),
-                        ),
-                        Positioned(
-                          left: 12,
-                          top: 12,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: const Color(0x99232934),
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Text(
-                              '${widget.peerName} · $size',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: const Color(0xFFEDF0F5),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                      );
-                    },
-                  ),
-                ),
-              ),
+              Expanded(child: _buildVideoArea(theme, fullscreen: false)),
               const SizedBox(height: 12),
               Text(
                 _statusText,
@@ -572,7 +734,7 @@ class _StreamViewerPageState extends State<StreamViewerPage> {
               ),
               const SizedBox(height: 2),
               Text(
-                _info,
+                _statsText.isEmpty ? _info : '$_statsText · $_info',
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodySmall,
               ),
@@ -587,6 +749,197 @@ class _StreamViewerPageState extends State<StreamViewerPage> {
                 ),
               ],
             ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _fullscreenChrome({required Widget child}) {
+    return IgnorePointer(
+      ignoring: !_chromeVisible,
+      child: AnimatedOpacity(
+        opacity: _chromeVisible ? 1 : 0,
+        duration: const Duration(milliseconds: 180),
+        child: MouseRegion(
+          onHover: (_) => _noteActivity(),
+          child: child,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildVideoArea(ThemeData theme, {required bool fullscreen}) {
+    return Focus(
+      focusNode: _focusNode,
+      autofocus: true,
+      onKeyEvent: _handleKey,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final scale = _pixelScale(constraints.biggest);
+          Widget surface = Listener(
+            behavior: HitTestBehavior.opaque,
+            onPointerHover: (e) {
+              _noteActivity();
+              _queueMove(e.delta.dx, e.delta.dy, scale);
+            },
+            onPointerMove: (e) {
+              _noteActivity();
+              _queueMove(e.delta.dx, e.delta.dy, scale);
+              _handleButtons(e);
+            },
+            onPointerDown: (e) {
+              _noteActivity();
+              _focusNode.requestFocus();
+              _handleButtons(e);
+            },
+            onPointerUp: (e) {
+              _noteActivity();
+              _handleButtons(e);
+            },
+            onPointerCancel: _handleButtons,
+            onPointerSignal: (e) {
+              _noteActivity();
+              if (e is PointerScrollEvent) {
+                _queueWheel(e.scrollDelta.dx, e.scrollDelta.dy);
+              }
+            },
+            child: _videoSurface(theme, fullscreen: fullscreen),
+          );
+          if (fullscreen) {
+            surface = ColoredBox(color: Colors.black, child: surface);
+          } else {
+            surface = ClipRRect(
+              borderRadius: BorderRadius.circular(18),
+              child: surface,
+            );
+          }
+          return surface;
+        },
+      ),
+    );
+  }
+
+  Widget _videoSurface(ThemeData theme, {required bool fullscreen}) {
+    final error = _error;
+    final image = _image;
+    final size = (_frameWidth != null && _frameHeight != null)
+        ? '$_frameWidth×$_frameHeight'
+        : '对端桌面';
+    return Container(
+      decoration: fullscreen
+          ? null
+          : BoxDecoration(
+              color: MeshColors.screen,
+              borderRadius: BorderRadius.circular(18),
+              boxShadow: MeshShadow.raised,
+            ),
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: error != null
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.error_outline_rounded,
+                            size: 48,
+                            color: Color(0xFF7F8BA0),
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            error,
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: const Color(0xFFD6DCE6),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                : image == null
+                ? Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.desktop_windows_outlined,
+                          size: 44,
+                          color: Color(0xFF7F8BA0),
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          '等待第一帧...',
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: const Color(0xFF9AA6B8),
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                : RawImage(
+                    image: image,
+                    fit: BoxFit.contain,
+                    filterQuality: FilterQuality.low,
+                  ),
+          ),
+          if (!fullscreen)
+            Positioned(
+              left: 12,
+              top: 12,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 5,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0x99232934),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  '${widget.peerName} · $size',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: const Color(0xFFEDF0F5),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 全屏时叠在画面上的深色小按钮，鼠标操作后出现、静止后随顶栏一起隐藏。
+class _OverlayIconButton extends StatelessWidget {
+  const _OverlayIconButton({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: const Color(0x99232934),
+        shape: const CircleBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onPressed,
+          child: Padding(
+            padding: const EdgeInsets.all(10),
+            child: Icon(icon, size: 20, color: const Color(0xFFEDF0F5)),
           ),
         ),
       ),
