@@ -75,11 +75,27 @@ Future<void> openViewerWindow({
     '--fps=${params.fps}',
     '--bitrate=${params.bitrateKbps}',
   ];
-  await Process.start(
+  final process = await Process.start(
     Platform.resolvedExecutable,
     args,
-    mode: ProcessStartMode.detached,
+    mode: ProcessStartMode.normal,
   );
+  _viewerProcesses.add(process);
+  unawaited(
+    process.exitCode.then((_) {
+      _viewerProcesses.remove(process);
+    }),
+  );
+}
+
+final Set<Process> _viewerProcesses = {};
+
+/// 主程序退出时一并关闭已经打开的画面窗口。
+Future<void> closeViewerWindows() async {
+  for (final process in _viewerProcesses.toList()) {
+    process.kill();
+  }
+  _viewerProcesses.clear();
 }
 
 /// 独立画面窗口入口。

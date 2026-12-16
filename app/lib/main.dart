@@ -23,7 +23,12 @@ Future<void> main(List<String> args) async {
       await windowManager.focus();
     },
     onQuit: () async {
-      await windowManager.destroy();
+      try {
+        await closeViewerWindows();
+        await windowManager.destroy();
+      } on Object {
+        // 窗口已不存在时仍然要退出进程。
+      }
       exit(0);
     },
   );

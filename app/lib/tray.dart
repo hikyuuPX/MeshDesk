@@ -219,16 +219,47 @@ class _TrayMenu extends DBusObject {
   final Future<void> Function() onQuit;
   static const _revision = 1;
 
-  DBusValue _item(int id, String label, {String type = 'standard'}) {
+  /// 每个菜单项（含根节点 0）的完整属性表。
+  ///
+  /// GNOME AppIndicator 扩展会用 GetLayout 只取 id 和结构，标签、类型、
+  /// 可用状态等全部通过 GetGroupProperties 获取，因此这里必须返回真实属性。
+  Map<String, DBusValue> _propertiesFor(int id) {
+    switch (id) {
+      case 0:
+        return {'children-display': DBusString('submenu')};
+      case 1:
+        return {
+          'label': DBusString('显示 MeshDesk'),
+          'type': DBusString('standard'),
+          'enabled': DBusBoolean(true),
+          'visible': DBusBoolean(true),
+        };
+      case 2:
+        return {
+          'label': DBusString(''),
+          'type': DBusString('separator'),
+          'enabled': DBusBoolean(true),
+          'visible': DBusBoolean(true),
+        };
+      case 3:
+        return {
+          'label': DBusString('退出'),
+          'type': DBusString('standard'),
+          'enabled': DBusBoolean(true),
+          'visible': DBusBoolean(true),
+        };
+      default:
+        return const <String, DBusValue>{};
+    }
+  }
+
+  static const _allIds = [0, 1, 2, 3];
+
+  DBusValue _node(int id) {
     return DBusVariant(
       DBusStruct([
         DBusInt32(id),
-        DBusDict.stringVariant({
-          'label': DBusString(label),
-          'type': DBusString(type),
-          'enabled': DBusBoolean(true),
-          'visible': DBusBoolean(true),
-        }),
+        DBusDict.stringVariant(_propertiesFor(id)),
         DBusArray(DBusSignature('v'), []),
       ]),
     );
@@ -300,24 +331,54 @@ class _TrayMenu extends DBusObject {
     }
     switch (call.name) {
       case 'GetLayout':
-        final children = [
-          _item(1, '显示 MeshDesk'),
-          _item(2, '', type: 'separator'),
-          _item(3, '退出'),
-        ];
         return DBusMethodSuccessResponse([
           DBusStruct([
             DBusUint32(_revision),
             DBusStruct([
               DBusInt32(0),
-              DBusDict.stringVariant({}),
-              DBusArray(DBusSignature('v'), children),
+              DBusDict.stringVariant(_propertiesFor(0)),
+              DBusArray(DBusSignature('v'), [_node(1), _node(2), _node(3)]),
             ]),
           ]),
         ]);
       case 'GetGroupProperties':
+        var ids = <int>[];
+        if (call.values.isNotEmpty && call.values[0] is DBusArray) {
+          for (final value in (call.values[0] as DBusArray).children) {
+            if (value is DBusInt32) {
+              ids.add(value.value);
+            }
+          }
+        }
+        if (ids.isEmpty) {
+          ids = List<int>.from(_allIds);
+        }
+        var filter = <String>{};
+        if (call.values.length > 1 && call.values[1] is DBusArray) {
+          for (final value in (call.values[1] as DBusArray).children) {
+            if (value is DBusString) {
+              filter.add(value.value);
+            }
+          }
+        }
+        final items = <DBusStruct>[];
+        for (final id in ids) {
+          final props = _propertiesFor(id);
+          if (props.isEmpty) {
+            continue;
+          }
+          final selected = filter.isEmpty
+              ? props
+              : {
+                  for (final entry in props.entries)
+                    if (filter.contains(entry.key)) entry.key: entry.value,
+                };
+          items.add(
+            DBusStruct([DBusInt32(id), DBusDict.stringVariant(selected)]),
+          );
+        }
         return DBusMethodSuccessResponse([
-          DBusArray(DBusSignature('(ia{sv})'), []),
+          DBusArray(DBusSignature('(ia{sv})'), items),
         ]);
       case 'Event':
         var id = 0;
