@@ -1,5 +1,6 @@
 //! `meshd`：MeshDesk 守护进程入口。
 
+mod audio;
 mod client;
 mod clipboard_sync;
 mod discovery;

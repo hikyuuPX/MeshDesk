@@ -205,6 +205,15 @@ fn scale_frame(frame: &Frame, dst_width: u32, dst_height: u32) -> Frame {
     }
 }
 
+/// 串流结束时自动停止伴随的音频发送任务。
+struct StopAudio(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for StopAudio {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 /// 采集 → 编码 → 分片写入 QUIC 单向流；按帧率节流，取消时结束流。
 pub async fn run_sender(
     state: AppState,
@@ -222,6 +231,10 @@ pub async fn run_sender(
         state.unregister_stream(stream_id);
         return;
     };
+    // 音频与视频同生命周期：视频流结束（用户停止查看/断线）时一起停止。
+    let audio_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    crate::audio::spawn_sender(conn.clone(), audio_stop.clone());
+    let _audio_guard = StopAudio(audio_stop);
     let started = std::time::Instant::now();
     let mut frame_id: u32 = 0;
     loop {
@@ -291,9 +304,22 @@ pub async fn run_sender(
 pub async fn recv_loop(state: AppState, conn: quinn::Connection) {
     loop {
         match conn.accept_uni().await {
-            Ok(stream) => {
+            Ok(mut stream) => {
                 let st = state.clone();
-                tokio::spawn(async move { recv_stream(st, stream).await });
+                tokio::spawn(async move {
+                    // 用流首 4 字节区分视频与音频：音频流以魔数 MDAD 开头，
+                    // 视频流以首包长度开头（保持旧视频流兼容）。
+                    let mut head = [0u8; 4];
+                    if stream.read_exact(&mut head).await.is_err() {
+                        return;
+                    }
+                    let value = u32::from_be_bytes(head);
+                    if value == crate::audio::AUDIO_MAGIC {
+                        crate::audio::recv_stream(stream).await;
+                    } else {
+                        recv_stream(st, stream, Some(value)).await;
+                    }
+                });
             }
             Err(_) => break,
         }
@@ -301,18 +327,23 @@ pub async fn recv_loop(state: AppState, conn: quinn::Connection) {
 }
 
 /// 读取一条视频流：4 字节长度 + 分片包；重组后 H.264 解码，再转 JPEG 发布。
-async fn recv_stream(state: AppState, mut recv: quinn::RecvStream) {
+async fn recv_stream(state: AppState, mut recv: quinn::RecvStream, first_len: Option<u32>) {
     let mut assembler = FrameAssembler::new();
     let Ok(mut decoder) = H264Decoder::new() else {
         warn!("初始化解码器失败");
         return;
     };
+    let mut pending_len = first_len;
     loop {
-        let mut len_buf = [0u8; 4];
-        if recv.read_exact(&mut len_buf).await.is_err() {
-            break;
-        }
-        let len = u32::from_be_bytes(len_buf) as usize;
+        let len = if let Some(first) = pending_len.take() {
+            first as usize
+        } else {
+            let mut len_buf = [0u8; 4];
+            if recv.read_exact(&mut len_buf).await.is_err() {
+                break;
+            }
+            u32::from_be_bytes(len_buf) as usize
+        };
         if len == 0 || len > 2 * 1024 * 1024 {
             warn!(len, "视频包长度非法");
             break;

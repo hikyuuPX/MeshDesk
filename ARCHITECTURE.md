@@ -38,7 +38,7 @@ daemon 只做运行时探测与降级：`DISPLAY` 存在就装配 X11 后端，�
 ## 控制面 / 数据面
 
 - **控制面**：JSON over 本地 HTTP/WS。发现、配对、布局、能力协商、状态查询。
-- **数据面**：QUIC（`quinn`）点对点直连。输入走不可靠 datagram；视频走单向流；
+- **数据面**：QUIC（`quinn`）点对点直连。输入走不可靠 datagram；视频与音频各走独立单向流；
   剪贴板走带确认的小消息。
 
 M3 起链路改为 **QUIC（quinn + rustls，ALPN `meshdesk/1`）**：TLS 1.3 自签证书，
@@ -143,6 +143,12 @@ hub 侧的输入循环：`evdev` 独占指针 → 相对位移累加到虚拟坐
   与离线页三步提示帮助新用户完成「启动服务 → 配对 → 接管 → 画面」。
 - 布局自动识别：`crates/daemon/src/screens.rs` 解析本机 `xrandr --listmonitors`，由
   `GET /api/v1/screens` 提供；界面「识别本机屏幕」用真实屏幕替换本机块并保留对端位置。
+- 音频串流：`crates/daemon/src/audio.rs` 在被查看端用 `pw-record`/`parec` 采集默认输出
+  monitor 的 48kHz 立体声 s16le PCM，通过视频所在 QUIC 连接另开一条单向流发送（流首 4 字节
+  魔数 `MDAD`，随后 `[u32 长度][PCM]`）；查看端 `recv_loop` 按流首魔数分流给
+  `audio::recv_stream`，写入 `pw-play`/`pacat`/`aplay` 播放。音频与视频同生命周期，
+  由 `run_sender` 退出时的 `StopAudio` 停止；`MESHDESK_NO_AUDIO=1` 关闭，
+  `MESHDESK_AUDIO_TESTTONE=1` 发送内置测试音。
 - 串流省解码：`video.rs` 在无 `/api/v1/video` 预览订阅时跳帧、不执行 H.264 解码与 JPEG 编码。
 - 托盘与小窗口：`app/lib/tray.dart` 用纯 Dart `dbus` 注册 `org.meshdesk.Tray`
   （StatusNotifierItem + com.canonical.dbusmenu，菜单项「显示 MeshDesk」「退出」），

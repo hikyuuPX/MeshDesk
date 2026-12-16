@@ -21,6 +21,9 @@ MeshDesk 把「软件 KVM（键鼠跨屏）」和「低延迟串流（远程出�
 > `pipewiresrc` 读帧，需要系统装有 GStreamer 的 `pipewire` 插件），首次采集时
 > 桌面会弹出共享选择框需手动确认一次会话；`MESHDESK_FORCE_X11=1` 可强制走 X11。
 > 开发/自测可用 `MESHDESK_STREAM_TESTPATTERN=1 meshd serve` 以测试图案作为画面源。
+> 串流同时带回**系统音频**：被查看端采集默认输出的监听信号（`pw-record` / `parec`），
+> 经 QUIC 单向流发给查看端由 `pw-play` / `pacat` / `aplay` 播放；`MESHDESK_NO_AUDIO=1`
+> 可关闭，`MESHDESK_AUDIO_TESTTONE=1` 用 440Hz 测试音验证链路。
 
 ## 目录
 
@@ -221,6 +224,18 @@ meshd capture stop      # 交还系统（守护进程退出时也会自动交还
   后它们能收到合成事件；如果用 XTEST 回退，则只有 XWayland 客户端收得到。
 - 抓取键盘会独占本机所有键盘设备；抓取期间键盘事件只能经由 MeshDesk 注入，所以
   后端不支持键盘注入（`input_backend = null`）时只会抓指针，不会抓键盘。
+
+## 音频串流
+
+查看对端画面时，被查看端会自动采集系统声音并随视频一起发送，查看端在本机播放；
+音频与视频同生命周期，停止查看或断开连接时自动停止。
+
+- 采集：优先 `pw-record --target @DEFAULT_MONITOR@`（PipeWire），否则 `parec`（PulseAudio）
+- 播放：优先 `pw-play`，否则 `pacat`、`aplay`
+- 格式：48kHz 立体声 s16le PCM 分片（每片 20ms 左右），不经二次编码
+- 依赖对应命令行工具在 PATH 中（PipeWire 通常已随 `pipewire` 包提供）
+- 环境变量：`MESHDESK_NO_AUDIO=1` 完全关闭音频串流；`MESHDESK_AUDIO_TESTTONE=1`
+  在发送端用内置测试音代替采集（用于验证链路，无需声卡）
 
 ## 剪贴板自动同步
 
