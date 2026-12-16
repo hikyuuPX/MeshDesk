@@ -388,6 +388,25 @@ class _StreamViewerPageState extends State<StreamViewerPage> {
     return '${_params.summary}$actual$frames';
   }
 
+  /// 所选分辨率未被对端应用时给出明确提示（通常是对端 meshd 还是旧版本）。
+  String? get _mismatchWarning {
+    final width = _params.width;
+    final height = _params.height;
+    final actualWidth = _frameWidth;
+    final actualHeight = _frameHeight;
+    if (width == null ||
+        height == null ||
+        actualWidth == null ||
+        actualHeight == null) {
+      return null;
+    }
+    if (actualWidth == width && actualHeight == height) {
+      return null;
+    }
+    return '对端实际输出 $actualWidth×$actualHeight，未应用所选 $width×$height：'
+        '请更新并重启对端 MeshDesk 服务';
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -557,6 +576,16 @@ class _StreamViewerPageState extends State<StreamViewerPage> {
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodySmall,
               ),
+              if (_mismatchWarning != null) ...[
+                const SizedBox(height: 4),
+                Text(
+                  _mismatchWarning!,
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: MeshColors.danger,
+                  ),
+                ),
+              ],
             ],
           ),
         ),
