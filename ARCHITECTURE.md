@@ -82,7 +82,8 @@ hub 侧的输入循环：`evdev` 独占指针 → 相对位移累加到虚拟坐
   `MeshDesk Virtual Mouse`），原生 Wayland 窗口也收得到。选哪个由 `XDG_SESSION_TYPE`
   决定，`/api/v1/status` 的 `input_backend` 暴露实际选择。
 - `uinput` 设备用 ABS_X/ABS_Y（0..65535）按本机桌面包围盒尺寸归一化，滚轮仍用
-  REL_WHEEL/REL_HWHEEL。早期版本用相对坐标，在 GNOME Wayland 下会经过指针加速，
+  REL_WHEEL/REL_HWHEEL；协议 `dy > 0` 表示向上滚、`dx > 0` 表示向右滚，与 evdev 一致，
+  采集与注入两端都不翻转符号。早期版本用相对坐标，在 GNOME Wayland 下会经过指针加速，
   注入的位移与实际光标位移不一致，路由器虚拟坐标随之漂移，表现为「可活动范围变小、
   到不了对端」——这是已经踩过的坑，改绝对坐标后问题消失。
 - 绝对后端在抓取启动时直接把光标注到本机第一块屏的中心（`homing_point`）；只有

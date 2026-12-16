@@ -113,6 +113,7 @@ pub enum InputEvent {
     },
     #[serde(rename = "input.button")]
     Button { button: MouseButton, pressed: bool },
+    /// dx > 0 向右滚，dy > 0 向上滚（与 evdev REL_WHEEL/REL_HWHEEL 正方向一致）。
     #[serde(rename = "input.wheel")]
     Wheel { dx: f64, dy: f64 },
     #[serde(rename = "input.key")]

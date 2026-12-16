@@ -198,12 +198,12 @@ impl InputSink for UinputSink {
 
 /// 协议里的滚轮增量 → evdev 的 REL_* 增量。
 ///
-/// evdev 的 `REL_WHEEL` 正方向是"向上滚"，协议里 `dy` 正方向是"向下滚"，所以取反；
-/// `REL_HWHEEL` 正方向是向右，与协议一致。
+/// 协议 `dy > 0` 表示向上滚，与 evdev `REL_WHEEL` 正方向一致；`dx > 0` 表示向右滚，
+/// 与 `REL_HWHEEL` 正方向一致。两端都不需要翻转符号。
 fn wheel_deltas(dx: f64, dy: f64) -> Vec<(RelativeAxisCode, i32)> {
     let mut out = Vec::with_capacity(2);
     if dy != 0.0 {
-        out.push((RelativeAxisCode::REL_WHEEL, -(dy as i32)));
+        out.push((RelativeAxisCode::REL_WHEEL, dy as i32));
     }
     if dx != 0.0 {
         out.push((RelativeAxisCode::REL_HWHEEL, dx as i32));
@@ -245,14 +245,14 @@ mod tests {
     }
 
     #[test]
-    fn wheel_vertical_is_inverted_for_evdev() {
+    fn wheel_vertical_matches_protocol_direction() {
         assert_eq!(
             wheel_deltas(0.0, 1.0),
-            vec![(RelativeAxisCode::REL_WHEEL, -1)]
+            vec![(RelativeAxisCode::REL_WHEEL, 1)]
         );
         assert_eq!(
             wheel_deltas(0.0, -3.0),
-            vec![(RelativeAxisCode::REL_WHEEL, 3)]
+            vec![(RelativeAxisCode::REL_WHEEL, -3)]
         );
         assert_eq!(
             wheel_deltas(2.0, 0.0),
