@@ -104,7 +104,14 @@ flutter run -d linux      # 开发运行
 # 构建发行包（包含 meshd，一起分发）
 ../scripts/package-linux.sh
 ./build/linux/x64/release/bundle/meshdesk
+
+# 构建 Debian 安装包（输出到 dist/，安装后命令为 meshdesk）
+../scripts/package-deb.sh
+# sudo apt install ./dist/meshdesk_0.1.0_amd64.deb
 ```
+
+deb 会安装到 `/opt/meshdesk`，并附带 `/usr/share/applications/meshdesk.desktop`、
+应用图标，以及让当前桌面用户可写 `/dev/uinput` 的 udev 规则（Wayland 键鼠注入需要）。
 
 界面默认连接 `http://127.0.0.1:47800`，配置目录 `~/.config/meshdesk/`；可用环境变量
 `MESHD_BIN` 指定 `meshd` 路径、`MESHDESK_STATE_DIR` 覆盖配置目录。界面不参与数据路径，
