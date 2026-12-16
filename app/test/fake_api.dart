@@ -116,6 +116,10 @@ class _FakeRequest implements HttpClientRequest {
     }
     if (path == '/api/v1/config') {
       return jsonEncode({
+        'device_name': 'PC-A',
+        'listen': '127.0.0.1:47800',
+        'link_listen': '0.0.0.0:47802',
+        'discovery': {'enabled': true, 'port': 47801},
         'layout': [
           {
             'device_id': 'dev-a',
@@ -131,6 +135,14 @@ class _FakeRequest implements HttpClientRequest {
             'width': 1920,
             'height': 1080,
           },
+        ],
+      });
+    }
+    if (path == '/api/v1/screens') {
+      return jsonEncode({
+        'screens': [
+          {'name': 'HDMI-1', 'x': 0, 'y': 0, 'width': 2560, 'height': 1440},
+          {'name': 'eDP-1', 'x': 2560, 'y': 360, 'width': 1920, 'height': 1080},
         ],
       });
     }

@@ -1,10 +1,13 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
+import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'api.dart';
+import 'input_map.dart';
 import 'stream_params.dart';
 import 'theme.dart';
 
@@ -41,6 +44,16 @@ class _StreamViewerPageState extends State<StreamViewerPage> {
   int? _frameHeight;
   late StreamParams _params;
   int _generation = 0;
+
+  final FocusNode _focusNode = FocusNode(debugLabel: 'viewer');
+  int _lastButtons = 0;
+  double _moveDx = 0;
+  double _moveDy = 0;
+  Timer? _moveTimer;
+  double _wheelDx = 0;
+  double _wheelDy = 0;
+  Future<void> _sendQueue = Future<void>.value();
+  bool _forwardErrorShown = false;
 
   @override
   void initState() {
@@ -195,10 +208,138 @@ class _StreamViewerPageState extends State<StreamViewerPage> {
   @override
   void dispose() {
     _generation++;
+    _moveTimer?.cancel();
+    _focusNode.dispose();
     _subscription?.cancel();
     _socket?.close();
     widget.api.stream(false).catchError((Object _) {});
     super.dispose();
+  }
+
+
+  void _sendEvent(Map<String, dynamic> event) {
+    _sendQueue = _sendQueue.then((_) async {
+      try {
+        await widget.api.forwardInput(event);
+      } on Object {
+        _notifyForwardError();
+      }
+    });
+  }
+
+  void _notifyForwardError() {
+    if (_forwardErrorShown || !mounted) {
+      return;
+    }
+    _forwardErrorShown = true;
+    setState(() => _info = '键鼠转发失败：需要本机服务与对端之间存在活动会话');
+  }
+
+  void _flushMove() {
+    _moveTimer?.cancel();
+    _moveTimer = null;
+    final dx = _moveDx;
+    final dy = _moveDy;
+    _moveDx = 0;
+    _moveDy = 0;
+    if (dx == 0 && dy == 0) {
+      return;
+    }
+    _sendEvent({
+      'type': 'input.pointer',
+      'dx': dx,
+      'dy': dy,
+      'absolute': false,
+    });
+  }
+
+  /// 本地窗口的位移按“对端像素/本地像素”换算成对端指针位移，约 60Hz 合并发送。
+  void _queueMove(double dx, double dy, double scale) {
+    if (dx == 0 && dy == 0) {
+      return;
+    }
+    _moveDx += dx * scale;
+    _moveDy += dy * scale;
+    _moveTimer ??= Timer(const Duration(milliseconds: 16), _flushMove);
+  }
+
+  void _sendButton(String button, bool pressed) {
+    _flushMove();
+    _sendEvent({'type': 'input.button', 'button': button, 'pressed': pressed});
+  }
+
+  static const Map<int, String> _buttonBits = {
+    kPrimaryButton: 'left',
+    kSecondaryButton: 'right',
+    kMiddleMouseButton: 'middle',
+    kBackMouseButton: 'back',
+    kForwardMouseButton: 'forward',
+  };
+
+  void _handleButtons(PointerEvent event) {
+    final changed = event.buttons ^ _lastButtons;
+    _lastButtons = event.buttons;
+    for (final entry in _buttonBits.entries) {
+      if (changed & entry.key != 0) {
+        _sendButton(entry.value, event.buttons & entry.key != 0);
+      }
+    }
+  }
+
+  /// Flutter：scrollDelta.dy > 0 表示向下滚；协议 dy > 0 表示向上滚。
+  void _queueWheel(double dxPx, double dyPx) {
+    _wheelDx += dxPx;
+    _wheelDy -= dyPx;
+    _flushWheel();
+  }
+
+  void _flushWheel() {
+    const notch = 53.0;
+    final nx = (_wheelDx / notch).truncate();
+    final ny = (_wheelDy / notch).truncate();
+    if (nx == 0 && ny == 0) {
+      return;
+    }
+    _wheelDx -= nx * notch;
+    _wheelDy -= ny * notch;
+    _sendEvent({
+      'type': 'input.wheel',
+      'dx': nx.toDouble(),
+      'dy': ny.toDouble(),
+    });
+  }
+
+  KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
+    if (event is KeyRepeatEvent) {
+      return KeyEventResult.handled;
+    }
+    if (event is! KeyDownEvent && event is! KeyUpEvent) {
+      return KeyEventResult.ignored;
+    }
+    final code = evdevFromHidUsage(event.physicalKey.usbHidUsage);
+    if (code == null) {
+      return KeyEventResult.ignored;
+    }
+    _flushMove();
+    _sendEvent({
+      'type': 'input.key',
+      'code': 'evdev:$code',
+      'pressed': event is KeyDownEvent,
+    });
+    return KeyEventResult.handled;
+  }
+
+  double _pixelScale(Size view) {
+    final fw = _frameWidth?.toDouble();
+    final fh = _frameHeight?.toDouble();
+    if (fw == null || fh == null || fw <= 0 || fh <= 0) {
+      return 1;
+    }
+    if (view.width <= 0 || view.height <= 0) {
+      return 1;
+    }
+    final factor = math.min(view.width / fw, view.height / fh);
+    return factor <= 0 ? 1 : 1 / factor;
   }
 
   /// 从 JPEG 字节里读出实际画面尺寸（SOF 段），解析失败返回 null。
@@ -286,7 +427,33 @@ class _StreamViewerPageState extends State<StreamViewerPage> {
               ),
               const SizedBox(height: 14),
               Expanded(
-                child: ClipRRect(
+                child: Focus(
+                  focusNode: _focusNode,
+                  autofocus: true,
+                  onKeyEvent: _handleKey,
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final scale = _pixelScale(constraints.biggest);
+                      return Listener(
+                        behavior: HitTestBehavior.opaque,
+                        onPointerHover: (e) =>
+                            _queueMove(e.delta.dx, e.delta.dy, scale),
+                        onPointerMove: (e) {
+                          _queueMove(e.delta.dx, e.delta.dy, scale);
+                          _handleButtons(e);
+                        },
+                        onPointerDown: (e) {
+                          _focusNode.requestFocus();
+                          _handleButtons(e);
+                        },
+                        onPointerUp: _handleButtons,
+                        onPointerCancel: _handleButtons,
+                        onPointerSignal: (e) {
+                          if (e is PointerScrollEvent) {
+                            _queueWheel(e.scrollDelta.dx, e.scrollDelta.dy);
+                          }
+                        },
+                        child: ClipRRect(
                   borderRadius: BorderRadius.circular(18),
                   child: Container(
                     decoration: BoxDecoration(
@@ -371,6 +538,10 @@ class _StreamViewerPageState extends State<StreamViewerPage> {
                         ),
                       ],
                     ),
+                  ),
+                ),
+                      );
+                    },
                   ),
                 ),
               ),

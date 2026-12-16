@@ -156,4 +156,63 @@ void main() {
     expect(find.text('启动本机服务'), findsOneWidget);
     expect(find.text('本机服务已停止'), findsOneWidget);
   });
+
+  testWidgets('设置页可修改设备名并保存配置', (tester) async {
+    final client = FakeClient();
+    final api = fakeApi(client);
+    final daemon = _FakeDaemon();
+    await _pumpHome(tester, api, daemon: daemon);
+
+    await tester.tap(find.byKey(const ValueKey('open-settings')));
+    await tester.pumpAndSettle();
+    expect(find.text('设置'), findsOneWidget);
+    expect(find.text('首次使用引导'), findsOneWidget);
+
+    final nameField = find.byKey(const ValueKey('settings-name'));
+    expect(
+      tester.widget<TextField>(nameField).controller?.text,
+      'PC-A',
+    );
+    await tester.enterText(nameField, 'PC-A-NEW');
+    await tester.tap(find.byKey(const ValueKey('settings-save')));
+    await tester.pumpAndSettle();
+
+    expect(client.lastMethod, 'PUT');
+    expect(client.lastPath, '/api/v1/config');
+    expect(client.lastBody, isA<Map<String, dynamic>>());
+    final body = client.lastBody as Map<String, dynamic>;
+    expect(body['device_name'], 'PC-A-NEW');
+    expect(body['discovery_port'], 47801);
+    expect(find.text('已保存'), findsOneWidget);
+  });
+
+  testWidgets('布局编辑器可识别本机屏幕', (tester) async {
+    final client = FakeClient();
+    final api = fakeApi(client);
+    final daemon = _FakeDaemon();
+    await _pumpHome(tester, api, daemon: daemon);
+
+    await tester.tap(find.text('布局'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('layout-edit')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('layout-detect')));
+    await tester.pumpAndSettle();
+
+    expect(client.requests, contains('GET /api/v1/screens'));
+    expect(find.byKey(const ValueKey('layout-box-2')), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const ValueKey('layout-save')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('layout-save')));
+    await tester.pumpAndSettle();
+
+    expect(client.requests, contains('PUT /api/v1/layout'));
+    final body = client.bodies.single! as Map<String, dynamic>;
+    final layout = (body['layout'] as List).whereType<Map<String, dynamic>>().toList();
+    expect(layout.length, 3);
+    final widths = layout.map((rect) => rect['width']).toSet();
+    expect(widths, containsAll(<int>[2560, 1920]));
+    final local = layout.where((rect) => rect['device_id'] == 'dev-a').toList();
+    expect(local.length, 2);
+  });
 }

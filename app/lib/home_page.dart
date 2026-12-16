@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'api.dart';
 import 'daemon.dart';
 import 'layout_editor.dart';
+import 'settings_page.dart';
 import 'stream_params.dart';
 import 'theme.dart';
 import 'viewer_window.dart';
@@ -112,10 +113,10 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  Future<void> _stopService() async {
+  Future<bool> _stopService() async {
     final api = _api;
     if (api == null || _busy) {
-      return;
+      return false;
     }
     final confirmed = await showDialog<bool>(
       context: context,
@@ -135,13 +136,13 @@ class _HomePageState extends State<HomePage> {
       ),
     );
     if (confirmed != true || !mounted) {
-      return;
+      return false;
     }
     setState(() => _busy = true);
     try {
       await _daemon.stop(api);
       if (!mounted) {
-        return;
+        return true;
       }
       setState(() {
         _status = null;
@@ -150,11 +151,33 @@ class _HomePageState extends State<HomePage> {
         _pairing = null;
         _offlineError = '本机服务已停止';
       });
+      return true;
+    } on Object catch (err) {
+      if (mounted) {
+        _toast('停止服务失败：$err');
+      }
+      return false;
     } finally {
       if (mounted) {
         setState(() => _busy = false);
       }
     }
+  }
+
+  Future<void> _openSettings() async {
+    final api = _api;
+    if (api == null) {
+      return;
+    }
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (context) => SettingsPage(
+          api: api,
+          version: _status?.version ?? '',
+          onStopService: _stopService,
+        ),
+      ),
+    );
   }
 
   Future<void> _openViewer(StreamParams params) async {
@@ -188,6 +211,7 @@ class _HomePageState extends State<HomePage> {
         localName: status.device.name,
         desktopSize: status.desktopSize,
         devices: _devices,
+        api: api,
       ),
     );
     if (!mounted || edited == null) {
@@ -450,6 +474,12 @@ class _HomePageState extends State<HomePage> {
               '在线 · ${status.inputBackend} 后端 · 已配对 ${status.pairedPeers} 台',
           dotColor: MeshColors.green,
           actions: [
+            SoftIconButton(
+              key: const ValueKey('open-settings'),
+              icon: Icons.settings_outlined,
+              tooltip: '设置',
+              onPressed: _openSettings,
+            ),
             SoftIconButton(
               icon: Icons.refresh,
               tooltip: '立即刷新',
@@ -1238,6 +1268,12 @@ class _OfflineView extends StatelessWidget {
                 'token 路径：$tokenPath',
                 style: theme.textTheme.bodySmall,
                 textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 10),
+              Text(
+                '首次使用：① 点下方「启动本机服务」；② 在「设备」页配对另一台电脑；③ 回到「接管」页开启键鼠接管。',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall,
               ),
               const SizedBox(height: 16),
               SoftPrimaryButton(

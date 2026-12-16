@@ -141,6 +141,7 @@ class DaemonStatus {
     required this.listen,
     this.activeSession,
     this.desktopSize = const [1920, 1080],
+    this.version = '',
   });
 
   final DeviceIdentity device;
@@ -150,6 +151,9 @@ class DaemonStatus {
   final String? activeSession;
   final String inputBackend;
   final CaptureStatus capture;
+
+  /// 守护进程版本号；老版本接口没有该字段时为空字符串。
+  final String version;
 
   /// 本机桌面像素尺寸（本机所有屏幕的包围盒），布局编辑时用作默认尺寸。
   final List<int> desktopSize;
@@ -162,6 +166,7 @@ class DaemonStatus {
     final desktopSize = rawSize.map((value) => (value as num?)?.toInt() ?? 0).toList();
     return DaemonStatus(
       device: device,
+      version: json['version'] as String? ?? '',
       peersDiscovered: json['peers_discovered'] as int? ?? 0,
       pairedPeers: json['paired_peers'] as int? ?? 0,
       listen: json['listen'] as String? ?? '',
@@ -208,6 +213,79 @@ class LayoutRect {
       y: json['y'] as int? ?? 0,
       width: json['width'] as int? ?? 0,
       height: json['height'] as int? ?? 0,
+    );
+  }
+}
+
+/// 本机系统识别到的一块屏幕（`xrandr --listmonitors`）。
+class DetectedScreen {
+  const DetectedScreen({
+    required this.name,
+    required this.x,
+    required this.y,
+    required this.width,
+    required this.height,
+  });
+
+  final String name;
+  final int x;
+  final int y;
+  final int width;
+  final int height;
+
+  static DetectedScreen fromJson(Map<String, dynamic> json) {
+    return DetectedScreen(
+      name: json['name'] as String? ?? '屏幕',
+      x: json['x'] as int? ?? 0,
+      y: json['y'] as int? ?? 0,
+      width: json['width'] as int? ?? 1920,
+      height: json['height'] as int? ?? 1080,
+    );
+  }
+}
+
+/// 守护进程配置的可编辑子集（`GET/PUT /api/v1/config`）。
+class AppConfig {
+  const AppConfig({
+    required this.deviceName,
+    required this.listen,
+    required this.linkListen,
+    required this.discoveryEnabled,
+    required this.discoveryPort,
+  });
+
+  final String deviceName;
+  final String listen;
+  final String linkListen;
+  final bool discoveryEnabled;
+  final int discoveryPort;
+
+  static AppConfig fromJson(Map<String, dynamic> json) {
+    final discovery =
+        json['discovery'] as Map<String, dynamic>? ?? const <String, dynamic>{};
+    return AppConfig(
+      deviceName: json['device_name'] as String? ?? '',
+      listen: json['listen'] as String? ?? '',
+      linkListen: json['link_listen'] as String? ?? '',
+      discoveryEnabled: discovery['enabled'] as bool? ?? true,
+      discoveryPort: (discovery['port'] as num?)?.toInt() ?? 47801,
+    );
+  }
+}
+
+/// `PUT /api/v1/config` 的结果。
+class ConfigUpdateResult {
+  const ConfigUpdateResult({required this.config, required this.restartRequired});
+
+  final AppConfig config;
+  final bool restartRequired;
+
+  static ConfigUpdateResult fromJson(Map<String, dynamic> json) {
+    return ConfigUpdateResult(
+      config: AppConfig.fromJson(
+        json['config'] as Map<String, dynamic>? ?? const <String, dynamic>{},
+      ),
+      restartRequired: json['restart_required'] as bool? ?? false,
     );
   }
 }
@@ -399,6 +477,46 @@ class MeshDeskApi {
     await _request('PUT', '/api/v1/clipboard', body: {'text': text});
   }
 
+  /// 读取守护进程可编辑配置。
+  Future<AppConfig> config() async {
+    final data = await _request('GET', '/api/v1/config');
+    return AppConfig.fromJson(data as Map<String, dynamic>? ?? const {});
+  }
+
+  /// 保存配置；返回后端持久化后的配置与是否需要重启服务才能生效。
+  Future<ConfigUpdateResult> updateConfig({
+    String? deviceName,
+    String? listen,
+    String? linkListen,
+    bool? discoveryEnabled,
+    int? discoveryPort,
+  }) async {
+    final data = await _request(
+      'PUT',
+      '/api/v1/config',
+      body: {
+        'device_name': ?deviceName,
+        'listen': ?listen,
+        'link_listen': ?linkListen,
+        'discovery_enabled': ?discoveryEnabled,
+        'discovery_port': ?discoveryPort,
+      },
+    );
+    return ConfigUpdateResult.fromJson(
+      data as Map<String, dynamic>? ?? const {},
+    );
+  }
+
+  /// 让守护进程识别本机真实屏幕（Linux X11 走 xrandr，其余返回空列表）。
+  Future<List<DetectedScreen>> detectScreens() async {
+    final data = await _request('GET', '/api/v1/screens');
+    final screens = (data as Map<String, dynamic>?)?['screens'] as List? ?? const [];
+    return screens
+        .whereType<Map<String, dynamic>>()
+        .map(DetectedScreen.fromJson)
+        .toList();
+  }
+
   Future<List<LayoutRect>> layout() async {
     final data = await _request('GET', '/api/v1/config');
     final layout = (data as Map<String, dynamic>)['layout'] as List? ?? const [];
@@ -454,6 +572,11 @@ class MeshDeskApi {
       url,
       headers: {HttpHeaders.authorizationHeader: 'Bearer $token'},
     );
+  }
+
+  /// 把一条输入事件转发给当前活动会话（画面窗口把本机键鼠送回对端时使用）。
+  Future<void> forwardInput(Map<String, dynamic> event) async {
+    await _request('POST', '/api/v1/forward', body: event);
   }
 
   /// 请求守护进程退出；退出后本机服务可由界面再次启动。

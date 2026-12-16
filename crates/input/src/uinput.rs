@@ -128,12 +128,19 @@ impl InputSink for UinputSink {
             InputEvent::Pointer { dx, dy, absolute } => {
                 // 绝对事件是桌面像素坐标；相对事件按上一次注入位置累加推算
                 // （老对端或相对后端路径仍可能发相对增量）。
+                // 相对事件必须有一个起点；首次收到相对位移（例如画面窗口只发
+                // 相对增量）时从桌面中心开始累积，避免被静默丢弃。
+                let (px, py) = match self.position {
+                    Some(pos) => pos,
+                    None => (
+                        f64::from(self.size.0.max(1)) / 2.0,
+                        f64::from(self.size.1.max(1)) / 2.0,
+                    ),
+                };
                 let (nx, ny) = if *absolute {
                     (*dx, *dy)
-                } else if let Some((px, py)) = self.position {
-                    (px + *dx, py + *dy)
                 } else {
-                    return Ok(());
+                    (px + *dx, py + *dy)
                 };
                 let (width, height) = (self.size.0.max(1), self.size.1.max(1));
                 let x = nx.clamp(0.0, f64::from(width - 1));

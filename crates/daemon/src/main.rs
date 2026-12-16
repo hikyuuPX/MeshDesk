@@ -9,6 +9,7 @@ mod link;
 mod link_server;
 mod pairing;
 mod peers;
+mod screens;
 mod session;
 mod state;
 mod tls;

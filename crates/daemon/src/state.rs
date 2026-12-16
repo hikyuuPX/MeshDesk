@@ -23,14 +23,15 @@ pub struct AppState {
 }
 
 struct Inner {
-    config: Config,
+    /// 当前配置（布局等运行期可变项已同步）；修改后写回 config.toml。
+    config: Mutex<Config>,
     /// 当前生效的屏幕布局；运行期可通过本地 API 修改，并写回 config.toml。
     layout: Mutex<Vec<ScreenRect>>,
     /// 本机桌面像素尺寸（本机所有屏幕的包围盒），绝对注入后端用它归一化坐标。
     desktop_size: Mutex<(u32, u32)>,
     /// config.toml 的位置；测试用的内存状态为 None（不落盘）。
     config_path: Option<PathBuf>,
-    identity: DeviceIdentity,
+    identity: Mutex<DeviceIdentity>,
     /// 本机 QUIC/TLS 身份（自签证书、私钥、指纹）。
     tls: crate::tls::Identity,
     token: String,
@@ -58,6 +59,16 @@ struct Inner {
 struct PeerLink {
     id: u64,
     tx: mpsc::Sender<PeerMessage>,
+}
+
+/// 设置页可修改的配置项；缺省表示不改。
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+pub struct SettingsPatch {
+    pub device_name: Option<String>,
+    pub listen: Option<String>,
+    pub link_listen: Option<String>,
+    pub discovery_port: Option<u16>,
+    pub discovery_enabled: Option<bool>,
 }
 
 impl AppState {
@@ -138,11 +149,11 @@ impl AppState {
         };
         Self {
             inner: Arc::new(Inner {
-                config,
+                config: Mutex::new(config),
                 layout: Mutex::new(layout),
                 desktop_size: Mutex::new(size),
                 config_path,
-                identity,
+                identity: Mutex::new(identity),
                 tls,
                 token,
                 started_at: Instant::now(),
@@ -180,8 +191,7 @@ impl AppState {
 
     /// 对端链路端口，从 `link_listen` 里解析出来用于广播。
     pub fn link_port(&self) -> u16 {
-        self.inner
-            .config
+        lock_plain(&self.inner.config)
             .link_listen
             .rsplit(':')
             .next()
@@ -189,8 +199,83 @@ impl AppState {
             .unwrap_or(meshdesk_core::protocol::DISCOVERY_PORT + 1)
     }
 
-    pub fn config(&self) -> &Config {
-        &self.inner.config
+    pub fn config(&self) -> Config {
+        lock_plain(&self.inner.config).clone()
+    }
+
+    /// 当前配置快照，布局取运行期生效值。
+    pub fn config_snapshot(&self) -> Config {
+        let mut config = self.config();
+        config.layout = self.layout();
+        config
+    }
+
+    /// 更新名称/监听地址/发现设置并写回 config.toml；这些字段要重启服务后生效。
+    pub fn update_settings(&self, patch: SettingsPatch) -> Result<Config, String> {
+        let mut config = self.config_snapshot();
+        let mut changed = false;
+        if let Some(name) = patch.device_name {
+            let name = name.trim().to_string();
+            if name.is_empty() {
+                return Err("设备名称不能为空".to_string());
+            }
+            if name.chars().count() > 48 {
+                return Err("设备名称不能超过 48 个字符".to_string());
+            }
+            if name != config.device_name {
+                config.device_name = name;
+                changed = true;
+            }
+        }
+        for (label, value) in [
+            ("listen", patch.listen),
+            ("link_listen", patch.link_listen),
+        ] {
+            if let Some(value) = value {
+                let value = value.trim().to_string();
+                if value.parse::<std::net::SocketAddr>().is_err() {
+                    return Err(format!("{label} 需为 ip:port 形式，例如 127.0.0.1:47800"));
+                }
+                let current = if label == "listen" {
+                    &config.listen
+                } else {
+                    &config.link_listen
+                };
+                if &value != current {
+                    if label == "listen" {
+                        config.listen = value;
+                    } else {
+                        config.link_listen = value;
+                    }
+                    changed = true;
+                }
+            }
+        }
+        if let Some(port) = patch.discovery_port {
+            if port == 0 {
+                return Err("发现端口必须在 1..=65535".to_string());
+            }
+            if config.discovery.port != port {
+                config.discovery.port = port;
+                changed = true;
+            }
+        }
+        if let Some(enabled) = patch.discovery_enabled {
+            if config.discovery.enabled != enabled {
+                config.discovery.enabled = enabled;
+                changed = true;
+            }
+        }
+        if changed {
+            if let Some(path) = &self.inner.config_path {
+                let raw = config.to_toml().map_err(|err| err.to_string())?;
+                crate::util::write_private(path, raw.as_bytes()).map_err(|err| err.to_string())?;
+            }
+            lock_plain(&self.inner.identity).name = config.device_name.clone();
+            let saved = config.clone();
+            *lock_plain(&self.inner.config) = saved;
+        }
+        Ok(config)
     }
 
     /// 当前生效的屏幕布局（可被本地 API 修改）。
@@ -206,14 +291,17 @@ impl AppState {
     /// 校验并应用新布局；有配置文件路径时写回 config.toml。
     pub fn set_layout(&self, layout: Vec<ScreenRect>) -> Result<Vec<ScreenRect>, String> {
         validate_layout(&layout)?;
-        let size = meshdesk_core::config::device_desktop_size(&layout, &self.inner.identity.id)
+        let size = meshdesk_core::config::device_desktop_size(&layout, &self.identity().id)
             .or_else(|| meshdesk_input::screen_size().ok())
             .unwrap_or((1920, 1080));
-        if let Some(path) = &self.inner.config_path {
-            let mut config = self.inner.config.clone();
+        {
+            let mut config = lock_plain(&self.inner.config).clone();
             config.layout = layout.clone();
-            let raw = config.to_toml().map_err(|err| err.to_string())?;
-            crate::util::write_private(path, raw.as_bytes()).map_err(|err| err.to_string())?;
+            if let Some(path) = &self.inner.config_path {
+                let raw = config.to_toml().map_err(|err| err.to_string())?;
+                crate::util::write_private(path, raw.as_bytes()).map_err(|err| err.to_string())?;
+            }
+            lock_plain(&self.inner.config).layout = layout.clone();
         }
         lock(&self.inner.input).set_screen_size(size.0, size.1);
         *lock_plain(&self.inner.desktop_size) = size;
@@ -221,8 +309,9 @@ impl AppState {
         Ok(layout)
     }
 
-    pub fn identity(&self) -> &DeviceIdentity {
-        &self.inner.identity
+    /// 本机设备身份；修改设备名后名称会立即更新。
+    pub fn identity(&self) -> DeviceIdentity {
+        lock_plain(&self.inner.identity).clone()
     }
 
     pub fn tls(&self) -> &crate::tls::Identity {
@@ -316,6 +405,11 @@ impl AppState {
     /// 订阅对端画面预览；收到 `None` 表示尚未收到任何帧。
     pub fn subscribe_video(&self) -> watch::Receiver<Option<Arc<crate::video::LatestFrame>>> {
         self.inner.video.subscribe()
+    }
+
+    /// 是否有界面在观看预览；没有时接收端跳过解码和 JPEG 编码以省 CPU。
+    pub fn has_video_subscribers(&self) -> bool {
+        self.inner.video.receiver_count() > 0
     }
 
     /// 登记一路视频发送流并取得取消信号；同名流会替换旧句柄。
@@ -542,5 +636,37 @@ mod tests {
             height: 1080,
         }];
         assert!(state.set_layout(zero).is_err());
+    }
+
+    #[test]
+    fn update_settings_validates_and_renames_identity() {
+        let state = test_state();
+        let err = state
+            .update_settings(SettingsPatch {
+                device_name: Some("   ".to_string()),
+                ..Default::default()
+            })
+            .unwrap_err();
+        assert!(err.contains("不能为空"));
+        assert!(state
+            .update_settings(SettingsPatch {
+                listen: Some("not-an-address".to_string()),
+                ..Default::default()
+            })
+            .is_err());
+
+        let saved = state
+            .update_settings(SettingsPatch {
+                device_name: Some("  studio-pc  ".to_string()),
+                discovery_enabled: Some(false),
+                discovery_port: Some(47899),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(saved.device_name, "studio-pc");
+        assert!(!saved.discovery.enabled);
+        assert_eq!(saved.discovery.port, 47899);
+        assert_eq!(state.config_snapshot().device_name, "studio-pc");
+        assert_eq!(state.identity().name, "studio-pc");
     }
 }

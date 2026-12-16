@@ -325,6 +325,10 @@ async fn recv_stream(state: AppState, mut recv: quinn::RecvStream) {
                 continue;
             }
         };
+        // 没有画面窗口订阅时不解码、不转 JPEG，避免空耗 CPU。
+        if !state.has_video_subscribers() {
+            continue;
+        }
         match decoder.decode(&frame.data) {
             Ok(Some(image)) => {
                 if let Some(jpeg) = encode_jpeg(&image, 80) {

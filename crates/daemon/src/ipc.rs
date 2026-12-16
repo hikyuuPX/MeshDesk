@@ -16,7 +16,8 @@ use meshdesk_input::InputError;
 use serde_json::{Value, json};
 use tokio::time::{self, Duration};
 
-use crate::state::AppState;
+use crate::screens;
+use crate::state::{AppState, SettingsPatch};
 
 /// 组装路由。`/healthz` 免鉴权，其余接口要求 Bearer token。
 pub fn router(state: AppState) -> Router {
@@ -30,7 +31,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/forward", post(forward))
         .route("/api/v1/capture", post(capture))
         .route("/api/v1/switch", post(switch))
-        .route("/api/v1/config", get(get_config))
+        .route("/api/v1/config", get(get_config).put(set_config))
+        .route("/api/v1/screens", get(get_screens))
         .route("/api/v1/layout", put(set_layout))
         .route("/api/v1/shutdown", post(shutdown))
         .route("/api/v1/events", get(events))
@@ -54,6 +56,7 @@ async fn status(headers: HeaderMap, State(st): State<AppState>) -> Result<Json<V
     let device = st.identity();
     let config = st.config();
     Ok(Json(json!({
+        "version": meshdesk_core::VERSION,
         "device": device,
         "listen": config.listen,
         "peers_discovered": st.peers().len(),
@@ -265,9 +268,36 @@ async fn get_config(
     State(st): State<AppState>,
 ) -> Result<Json<Value>, ApiError> {
     auth(&headers, &st)?;
-    let mut config = st.config().clone();
-    config.layout = st.layout();
-    Ok(Json(json!(config)))
+    Ok(Json(json!(st.config_snapshot())))
+}
+
+/// 修改设备名称/监听地址/发现设置并写回 config.toml；返回是否需重启服务生效。
+async fn set_config(
+    headers: HeaderMap,
+    State(st): State<AppState>,
+    Json(patch): Json<SettingsPatch>,
+) -> Result<Json<Value>, ApiError> {
+    auth(&headers, &st)?;
+    let before = st.config_snapshot();
+    let config = st.update_settings(patch).map_err(ApiError::BadRequest)?;
+    let restart_required = before.device_name != config.device_name
+        || before.listen != config.listen
+        || before.link_listen != config.link_listen
+        || before.discovery.enabled != config.discovery.enabled
+        || before.discovery.port != config.discovery.port;
+    Ok(Json(
+        json!({ "config": config, "restart_required": restart_required }),
+    ))
+}
+
+/// 识别本机显示器在桌面里的位置；布局编辑器用它一键填充本机屏幕。
+async fn get_screens(
+    headers: HeaderMap,
+    State(st): State<AppState>,
+) -> Result<Json<Value>, ApiError> {
+    auth(&headers, &st)?;
+    let screens = screens::detect_local_screens().map_err(ApiError::Internal)?;
+    Ok(Json(json!({ "screens": screens })))
 }
 
 #[derive(Debug, serde::Deserialize)]

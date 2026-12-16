@@ -8,6 +8,7 @@
 //! 本机屏就把指针 warp 过去（XTEST 绝对移动），对端屏就把相对增量发过去。
 //! 这样两端的指针位置始终一致，跨回来不会跳。
 
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -625,6 +626,30 @@ mod tests {
         assert_eq!(router.screens().len(), 1);
         assert_eq!(router.screens()[0].width, 2560.0);
     }
+
+    #[test]
+    fn panic_chord_requires_ctrl_alt_esc() {
+        let key = |code: &str, pressed: bool| InputEvent::Key {
+            code: code.into(),
+            pressed,
+            modifiers: Vec::new(),
+        };
+        let mut panic = PanicChord::new();
+        assert!(!panic.observe(&key("evdev:29", true)));
+        assert!(!panic.observe(&key("evdev:56", true)));
+        assert!(!panic.observe(&key("evdev:30", true))); // 再按别的键不触发
+        assert!(panic.observe(&key("evdev:1", true)));
+        assert!(!panic.observe(&key("evdev:1", false)));
+        // 右侧 Ctrl/Alt 同样生效；松开一个再按 Esc 才重新触发。
+        let mut panic = PanicChord::new();
+        assert!(!panic.observe(&key("evdev:97", true)));
+        assert!(!panic.observe(&key("evdev:100", true)));
+        assert!(panic.observe(&key("evdev:1", true)));
+        let mut panic = PanicChord::new();
+        assert!(!panic.observe(&key("evdev:29", true)));
+        assert!(!panic.observe(&key("evdev:1", true)));
+        assert!(panic.observe(&key("evdev:56", true))); // 按键顺序无关
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -815,7 +840,16 @@ impl AppState {
 
             let state = self.clone();
             tokio::spawn(async move {
+                let mut panic = PanicChord::new();
                 while let Some(event) = rx.recv().await {
+                    if panic.observe(&event) {
+                        // 热键本身不转发，直接释放键鼠，避免对端卡键或本机失控。
+                        info!("紧急释放热键 Ctrl+Alt+Esc 触发，停止抓取并交还键鼠");
+                        if let Err(err) = state.stop_capture() {
+                            warn!(error = %err, "紧急释放时停止抓取失败");
+                        }
+                        break;
+                    }
                     dispatch(&state, event).await;
                 }
                 debug!("抓取事件流结束");
@@ -836,6 +870,47 @@ impl AppState {
         *lock(&self.hub().devices) = Vec::new();
         info!("输入抓取已停止");
         Ok(())
+    }
+}
+
+/// 紧急释放热键：同时按住 Ctrl + Alt + Esc（左右两侧均可）时立刻停止抓取。
+///
+/// 抓取期间键盘被独占，这套组合键必须由抓取端自己识别，不能依赖桌面快捷键。
+/// 只在组合键成立的那一刻触发一次，触发后事件不再转发。
+#[derive(Default)]
+pub struct PanicChord {
+    keys: BTreeSet<u16>,
+}
+
+impl PanicChord {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 喂一条事件，返回是否应触发紧急释放。
+    pub fn observe(&mut self, event: &InputEvent) -> bool {
+        if let InputEvent::Key { code, pressed, .. } = event {
+            if let Some(number) = code.strip_prefix("evdev:") {
+                if let Ok(number) = number.parse::<u16>() {
+                    if *pressed {
+                        self.keys.insert(number);
+                    } else {
+                        self.keys.remove(&number);
+                    }
+                }
+            }
+        }
+        self.triggered()
+    }
+
+    fn triggered(&self) -> bool {
+        // Linux evdev 键码：Escape=1，左右 Ctrl=29/97，左右 Alt=56/100。
+        const ESC: u16 = 1;
+        const CTRL: [u16; 2] = [29, 97];
+        const ALT: [u16; 2] = [56, 100];
+        self.keys.contains(&ESC)
+            && CTRL.iter().any(|code| self.keys.contains(code))
+            && ALT.iter().any(|code| self.keys.contains(code))
     }
 }
 
@@ -892,6 +967,7 @@ fn layout_origin(layout: &[ScreenRect], self_id: &str) -> (f64, f64) {
     } else {
         (0.0, 0.0)
     }
+
 }
 
 /// 本机屏尺寸与当前指针坐标；拿不到就交给路由用默认值。

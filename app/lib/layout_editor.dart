@@ -16,6 +16,7 @@ class LayoutEditorDialog extends StatefulWidget {
     required this.localName,
     required this.desktopSize,
     required this.devices,
+    this.api,
   });
 
   final List<LayoutRect> layout;
@@ -23,6 +24,9 @@ class LayoutEditorDialog extends StatefulWidget {
   final String localName;
   final List<int> desktopSize;
   final List<PeerInfo> devices;
+
+  /// 提供后显示「识别本机屏幕」，用系统真实的屏幕位置/尺寸替换本机屏幕块。
+  final MeshDeskApi? api;
 
   @override
   State<LayoutEditorDialog> createState() => _LayoutEditorDialogState();
@@ -168,6 +172,118 @@ class _LayoutEditorDialogState extends State<LayoutEditorDialog> {
       _error = null;
       _recalcWorld();
     });
+  }
+
+  bool _detecting = false;
+
+  /// 用 `xrandr` 识别本机屏幕，保留对端屏幕块位置，把本机屏幕替换为真实尺寸与
+  /// 相对偏移（整体锚定到原有本机区域；没有本机区域时放到对端屏幕左侧）。
+  Future<void> _detectScreens() async {
+    final api = widget.api;
+    if (api == null || _detecting) {
+      return;
+    }
+    setState(() {
+      _detecting = true;
+      _error = null;
+    });
+    try {
+      final screens = await api.detectScreens();
+      if (!mounted) {
+        return;
+      }
+      if (screens.isEmpty) {
+        setState(() => _error = '没有识别到本机屏幕（需要 X11 与 xrandr）');
+        return;
+      }
+      final remotes = _drafts
+          .where((draft) => draft.deviceId != widget.localId)
+          .map(
+            (draft) => _RectDraft(
+              deviceId: draft.deviceId,
+              x: draft.x,
+              y: draft.y,
+              width: draft.width,
+              height: draft.height,
+            ),
+          )
+          .toList();
+      final oldLocals = _drafts
+          .where((draft) => draft.deviceId == widget.localId)
+          .toList();
+      final minDetX = screens.map((s) => s.x).reduce(math.min);
+      final minDetY = screens.map((s) => s.y).reduce(math.min);
+      final maxDetX = screens.map((s) => s.x + s.width).reduce(math.max);
+      final detWidth = maxDetX - minDetX;
+      late final int anchorX;
+      late final int anchorY;
+      if (oldLocals.isNotEmpty) {
+        anchorX = oldLocals.map((d) => d.x).reduce(math.min);
+        anchorY = oldLocals.map((d) => d.y).reduce(math.min);
+      } else if (remotes.isNotEmpty) {
+        anchorX = remotes.map((d) => d.x).reduce(math.min) - detWidth;
+        anchorY = remotes.map((d) => d.y).reduce(math.min);
+      } else {
+        anchorX = minDetX;
+        anchorY = minDetY;
+      }
+      final locals = screens
+          .map(
+            (screen) => _RectDraft(
+              deviceId: widget.localId,
+              x: anchorX + (screen.x - minDetX),
+              y: anchorY + (screen.y - minDetY),
+              width: screen.width,
+              height: screen.height,
+            ),
+          )
+          .toList();
+      // 若锚定后与对端屏幕重叠，就把整组本机屏幕放到对端屏幕左侧。
+      var overlapsRemote = false;
+      for (final local in locals) {
+        for (final remote in remotes) {
+          if (_draftOverlaps(local, remote)) {
+            overlapsRemote = true;
+            break;
+          }
+        }
+        if (overlapsRemote) {
+          break;
+        }
+      }
+      if (overlapsRemote && remotes.isNotEmpty) {
+        final shiftedX = remotes.map((d) => d.x).reduce(math.min) - detWidth;
+        final shiftedY = remotes.map((d) => d.y).reduce(math.min);
+        for (final local in locals) {
+          local.x = shiftedX + (local.x - anchorX);
+          local.y = shiftedY + (local.y - anchorY);
+        }
+      }
+      setState(() {
+        _drafts
+          ..clear()
+          ..addAll(locals)
+          ..addAll(remotes);
+        _selected = 0;
+        _dragIndex = -1;
+        _recalcWorld();
+      });
+    } on Object catch (err) {
+      if (mounted) {
+        setState(() => _error = '识别屏幕失败：$err');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _detecting = false);
+      }
+    }
+  }
+
+  static bool _draftOverlaps(_RectDraft a, _RectDraft b) {
+    return a.x < b.x + b.width &&
+        b.x < a.x + a.width &&
+        a.y < b.y + b.height &&
+        b.y < a.y + a.height;
   }
 
   void _startDrag(int index) {
@@ -365,13 +481,32 @@ class _LayoutEditorDialogState extends State<LayoutEditorDialog> {
                   ),
                 ),
               const SizedBox(height: 8),
-              SoftSecondaryButton(
-                key: const ValueKey('layout-add'),
-                label: '添加屏幕',
-                icon: Icons.add_rounded,
-                small: true,
-                height: 38,
-                onPressed: _addRect,
+              Row(
+                children: [
+                  Expanded(
+                    child: SoftSecondaryButton(
+                      key: const ValueKey('layout-add'),
+                      label: '添加屏幕',
+                      icon: Icons.add_rounded,
+                      small: true,
+                      height: 38,
+                      onPressed: _addRect,
+                    ),
+                  ),
+                  if (widget.api != null) ...[
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: SoftSecondaryButton(
+                        key: const ValueKey('layout-detect'),
+                        label: _detecting ? '识别中…' : '识别本机屏幕',
+                        icon: Icons.monitor_rounded,
+                        small: true,
+                        height: 38,
+                        onPressed: _detecting ? null : _detectScreens,
+                      ),
+                    ),
+                  ],
+                ],
               ),
               const SizedBox(height: 14),
               Row(

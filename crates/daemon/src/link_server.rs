@@ -291,7 +291,7 @@ mod tests {
         // node 生成配对码；hub 先在发现表里登记 node 的地址。
         let code = node.pairing().issue();
         hub.peers()
-            .remember(node.identity(), Some("127.0.0.1".into()), addr, None, None);
+            .remember(&node.identity(), Some("127.0.0.1".into()), addr, None, None);
         let name = crate::session::pair_with(&hub, "id-node", &code)
             .await
             .unwrap();

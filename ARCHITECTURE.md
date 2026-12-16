@@ -132,6 +132,18 @@ hub 侧的输入循环：`evdev` 独占指针 → 相对位移累加到虚拟坐
 - 界面风格：`app/lib/theme.dart` 定义柔和拟态（soft neumorphism）令牌与 `Soft*` 组件，
   与 `design/meshdesk-soft/tokens.css` 的 CSS 变量一一对应（背景 `#E9EDF2`、主色 `#3E5BD8`、
   凸起/凹槽阴影、圆角 14–24）。底部 `SoftTabBar` 五个标签页切换接管/设备/画面/布局/剪贴板。
+- 画面窗口反向键鼠：`app/lib/stream_viewer.dart` 在画面窗口聚焦时用 `Listener` + `Focus`
+  捕获鼠标移动/按键/滚轮/键盘事件，经 `app/lib/input_map.dart` 把 HID usage 映射为 evdev
+  键码，合并 16 ms 的相对位移后通过 `POST /api/v1/forward` 发回本机守护进程，由守护进程
+  转发到活动会话对应的对端（对端按 `evdev:<code>` 注入）。无活动会话时事件被忽略。
+- 紧急释放：`crates/daemon/src/hub.rs` 的 `PanicChord` 在抓取线程里旁路观察真实键鼠事件，
+  检测到 `Ctrl+Alt+Esc`（evdev 29/97 + 56/100 + 1）立即 `stop_capture()` 交还键鼠。
+- 设置与引导：`app/lib/settings_page.dart` 读写 `GET/PUT /api/v1/config`，可改设备名、
+  API/链路监听地址、发现开关与端口，并提示需重启服务才生效的项；「首次使用引导」四步
+  与离线页三步提示帮助新用户完成「启动服务 → 配对 → 接管 → 画面」。
+- 布局自动识别：`crates/daemon/src/screens.rs` 解析本机 `xrandr --listmonitors`，由
+  `GET /api/v1/screens` 提供；界面「识别本机屏幕」用真实屏幕替换本机块并保留对端位置。
+- 串流省解码：`video.rs` 在无 `/api/v1/video` 预览订阅时跳帧、不执行 H.264 解码与 JPEG 编码。
 - 托盘与小窗口：`app/lib/tray.dart` 用纯 Dart `dbus` 注册 `org.meshdesk.Tray`
   （StatusNotifierItem + com.canonical.dbusmenu，菜单项「显示 MeshDesk」「退出」），
   `app/lib/main.dart` 用 `window_manager` 设置 420×760 窗口并在关闭时隐藏到托盘；
@@ -145,6 +157,7 @@ hub 侧的输入循环：`evdev` 独占指针 → 相对位移累加到虚拟坐
 | 屏幕采集 | X11 SHM / PipeWire | DXGI Desktop Duplication | PipeWire | ScreenCaptureKit |
 | 虚拟显示 | Xvfb / DRM lease | IddCx 驱动 | 不适用 | — |
 | 托盘 | DBus StatusNotifierItem（Dart 实现，GNOME 需 AppIndicator 扩展） | 原生 | 同 X11 | — |
+| 屏幕识别 | `xrandr --listmonitors`（`GET /api/v1/screens`） | 待实现 | 未实现（X11 XWayland 下可用 xrandr） | — |
 
 M1 已落地 Linux X11 的输入注入（XTEST）与文本剪贴板（`arboard`）。
 限制：Wayland 会话下只对 XWayland 客户端生效；`input.key` 目前用 X11 keysym 名，

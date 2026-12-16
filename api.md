@@ -115,7 +115,7 @@ Flutter UI / CLI 与 `meshd` 之间的契约。M0 用回环 TCP，M1 换成 Unix
 请求体是一条输入事件，转发到当前链路。成功 `204`；没有活动会话 `409`。
 
 ```json
-{ "type": "input.key", "code": "a", "pressed": true }
+{ "type": "input.key", "code": "evdev:30", "pressed": true }
 ```
 
 ### `POST /api/v1/capture`（hub 侧，Linux）
@@ -163,7 +163,39 @@ M1 只同步文本。M2 起，`PUT` 在有活动链路时会把文本顺便推�
 ### `GET /api/v1/config`
 
 读取配置（见 `meshdesk_core::config::Config`），其中 `layout` 为当前生效的布局。
-修改布局用下面的 `PUT /api/v1/layout`。
+修改布局用下面的 `PUT /api/v1/layout`；修改设备名 / 监听地址 / 发现设置用
+`PUT /api/v1/config`。
+
+### `PUT /api/v1/config`
+
+修改可热更新的配置子集并写回 `config.toml`。请求体字段均可省略（`SettingsPatch`）：
+
+```json
+{
+  "device_name": "owen-laptop",
+  "listen": "127.0.0.1:47800",
+  "link_listen": "0.0.0.0:47802",
+  "discovery_enabled": true,
+  "discovery_port": 47801
+}
+```
+
+- `device_name` 非空且不超过 48 字符；`listen` / `link_listen` 需是合法的 `IP:端口`；
+  `discovery_port` 范围 1–65535。校验失败返回 `400`。
+- 设备名立即生效；修改 `listen` / `link_listen` / 发现设置后需要重启守护进程
+  （`POST /api/v1/shutdown` 后再启动），返回 `restart_required` 标记这一点。
+- 成功返回 `{"config": Config, "restart_required": bool}`。
+
+### `GET /api/v1/screens`
+
+让守护进程识别本机真实屏幕，返回建议的布局矩形（`xrandr --listmonitors`，仅 Linux X11；
+其他平台或识别失败返回 500）：
+
+```json
+{ "screens": [ { "name": "HDMI-1", "x": 0, "y": 0, "width": 2560, "height": 1440 } ] }
+```
+
+图形界面的「布局 → 编辑布局 → 识别本机屏幕」调用这个端点。
 
 ### `PUT /api/v1/layout`
 
