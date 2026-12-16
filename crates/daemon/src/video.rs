@@ -43,6 +43,25 @@ pub struct SendPlan {
     pub settings: EncoderSettings,
 }
 
+/// 决定串流输出尺寸：0 表示跟随桌面；显式请求的分辨率原样生效（不因桌面大小裁掉），
+/// 宽高取偶数以满足 H.264 编码要求。
+fn resolve_stream_size(
+    width: u16,
+    height: u16,
+    desktop: Option<(u32, u32)>,
+) -> Result<(u32, u32), String> {
+    let (w, h) = if width == 0 || height == 0 {
+        desktop.unwrap_or((1920, 1080))
+    } else {
+        (width as u32, height as u32)
+    };
+    let (w, h) = (w & !1, h & !1);
+    if w < 2 || h < 2 {
+        return Err("屏幕尺寸无效".to_string());
+    }
+    Ok((w, h))
+}
+
 /// 校验请求并准备采集/编码器；任何一步失败都返回给 hub 的拒绝原因。
 pub fn prepare(
     stream_id: u32,
@@ -85,24 +104,9 @@ pub fn prepare_with(
     } else {
         meshdesk_input::screen_size().ok()
     };
-    // 宽或高为 0 表示“原始”：跟随对端桌面尺寸；否则按请求分辨率编码（不超过桌面）。
-    let (mut width, mut height) = if width == 0 || height == 0 {
-        desktop.unwrap_or((1920, 1080))
-    } else {
-        (width as u32, height as u32)
-    };
-    if let Some((dw, dh)) = desktop {
-        let scale = (dw as f64 / width as f64)
-            .min(dh as f64 / height as f64)
-            .min(1.0);
-        width = ((width as f64 * scale) as u32) & !1;
-        height = ((height as f64 * scale) as u32) & !1;
-    }
-    width &= !1;
-    height &= !1;
-    if width < 2 || height < 2 {
-        return Err("屏幕尺寸无效".to_string());
-    }
+    // 宽或高为 0 表示“原始”：跟随对端桌面尺寸；否则原样采用请求分辨率，
+    // 高于对端桌面时由采集端缩放放大，保证实际画面与界面设置一致。
+    let (width, height) = resolve_stream_size(width, height, desktop)?;
     let capturer = make_capturer(width, height, test_pattern)
         .ok_or_else(|| "当前环境无法采集屏幕".to_string())?;
     let settings = EncoderSettings {
@@ -361,6 +365,28 @@ mod tests {
             role: Role::Hub,
         };
         AppState::new(config, identity, "token".into())
+    }
+
+    #[test]
+    fn resolve_stream_size_honors_settings_below_and_above_desktop() {
+        assert_eq!(
+            resolve_stream_size(1280, 720, Some((1920, 1080))).unwrap(),
+            (1280, 720)
+        );
+        assert_eq!(
+            resolve_stream_size(2560, 1440, Some((1920, 1080))).unwrap(),
+            (2560, 1440)
+        );
+        assert_eq!(
+            resolve_stream_size(0, 0, Some((1920, 1080))).unwrap(),
+            (1920, 1080)
+        );
+        assert_eq!(
+            resolve_stream_size(1281, 721, Some((1920, 1080))).unwrap(),
+            (1280, 720)
+        );
+        assert_eq!(resolve_stream_size(0, 0, None).unwrap(), (1920, 1080));
+        assert!(resolve_stream_size(0, 0, Some((1, 1))).is_err());
     }
 
     #[test]
