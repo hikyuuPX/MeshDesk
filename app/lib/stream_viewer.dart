@@ -71,6 +71,7 @@ class _StreamViewerPageState extends State<StreamViewerPage> {
   int _decodeWindowFrames = 0;
   int _recvFps = 0;
   int _kbps = 0;
+  bool _rawFrames = false;
   double _avgDecodeMs = 0;
 
   // 全屏与悬浮工具栏。
@@ -169,6 +170,7 @@ class _StreamViewerPageState extends State<StreamViewerPage> {
         bytes[2] == 0x47 &&
         bytes[3] == 0x42;
     if (isRaw) {
+      _rawFrames = true;
       final width = ByteData.sublistView(bytes, 4, 8).getUint32(0);
       final height = ByteData.sublistView(bytes, 8, 12).getUint32(0);
       _frameWidth = width;
@@ -297,6 +299,7 @@ class _StreamViewerPageState extends State<StreamViewerPage> {
       _decodeWindowFrames = 0;
       _recvFps = 0;
       _kbps = 0;
+      _rawFrames = false;
       _avgDecodeMs = 0;
     });
     if (old != null) {
@@ -603,10 +606,12 @@ class _StreamViewerPageState extends State<StreamViewerPage> {
     if (_frames == 0) {
       return '';
     }
-    final rate = _kbps >= 1000
-        ? '${(_kbps / 1000).toStringAsFixed(1)} Mbps'
-        : '$_kbps kbps';
-    return '$_recvFps fps · $rate · 解码 ${_avgDecodeMs.toStringAsFixed(1)} ms';
+    final rate = _rawFrames
+        ? ''
+        : (_kbps >= 1000
+            ? ' · ${(_kbps / 1000).toStringAsFixed(1)} Mbps'
+            : ' · $_kbps kbps');
+    return '$_recvFps fps$rate · 解码 ${_avgDecodeMs.toStringAsFixed(1)} ms';
   }
 
   /// 所选分辨率未被对端应用时给出明确提示（通常是对端 meshd 还是旧版本）。
