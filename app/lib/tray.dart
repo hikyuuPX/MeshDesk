@@ -276,6 +276,8 @@ class _TrayMenu extends DBusObject {
             DBusIntrospectArgument(DBusSignature('i'), DBusArgumentDirection.in_, name: 'parentId'),
             DBusIntrospectArgument(DBusSignature('i'), DBusArgumentDirection.in_, name: 'recursionDepth'),
             DBusIntrospectArgument(DBusSignature('as'), DBusArgumentDirection.in_, name: 'propertyNames'),
+            DBusIntrospectArgument(DBusSignature('u'), DBusArgumentDirection.out, name: 'revision'),
+            DBusIntrospectArgument(DBusSignature('(ia{sv}av)'), DBusArgumentDirection.out, name: 'layout'),
           ],
         ),
         DBusIntrospectMethod(
@@ -283,6 +285,7 @@ class _TrayMenu extends DBusObject {
           args: [
             DBusIntrospectArgument(DBusSignature('ai'), DBusArgumentDirection.in_, name: 'ids'),
             DBusIntrospectArgument(DBusSignature('as'), DBusArgumentDirection.in_, name: 'propertyNames'),
+            DBusIntrospectArgument(DBusSignature('a(ia{sv})'), DBusArgumentDirection.out, name: 'properties'),
           ],
         ),
         DBusIntrospectMethod(
@@ -298,12 +301,15 @@ class _TrayMenu extends DBusObject {
           'AboutToShow',
           args: [
             DBusIntrospectArgument(DBusSignature('i'), DBusArgumentDirection.in_, name: 'id'),
+            DBusIntrospectArgument(DBusSignature('b'), DBusArgumentDirection.out, name: 'needUpdate'),
           ],
         ),
         DBusIntrospectMethod(
           'AboutToShowGroup',
           args: [
             DBusIntrospectArgument(DBusSignature('ai'), DBusArgumentDirection.in_, name: 'ids'),
+            DBusIntrospectArgument(DBusSignature('ai'), DBusArgumentDirection.out, name: 'updatesNeeded'),
+            DBusIntrospectArgument(DBusSignature('ai'), DBusArgumentDirection.out, name: 'idErrors'),
           ],
         ),
       ],
@@ -331,14 +337,14 @@ class _TrayMenu extends DBusObject {
     }
     switch (call.name) {
       case 'GetLayout':
+        // 协议里 revision 与根布局是两个独立的 out 参数
+        // （body 签名 (u(ia{sv}av))），不能包进同一个 DBusStruct。
         return DBusMethodSuccessResponse([
+          DBusUint32(_revision),
           DBusStruct([
-            DBusUint32(_revision),
-            DBusStruct([
-              DBusInt32(0),
-              DBusDict.stringVariant(_propertiesFor(0)),
-              DBusArray(DBusSignature('v'), [_node(1), _node(2), _node(3)]),
-            ]),
+            DBusInt32(0),
+            DBusDict.stringVariant(_propertiesFor(0)),
+            DBusArray(DBusSignature('v'), [_node(1), _node(2), _node(3)]),
           ]),
         ]);
       case 'GetGroupProperties':
